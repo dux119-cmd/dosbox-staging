@@ -9,7 +9,7 @@ inputs:
   attempts:
     description: 'Maximum attempts'
     required: false
-    default: '3'
+    default: '1'
 
   base-delay:
     description: 'Delay seconds, multiplied by attempt number'
