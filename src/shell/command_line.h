@@ -12,6 +12,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
+#include <utility>
 
 class CommandLine {
 public:
@@ -89,6 +91,12 @@ public:
 	        const std::string& name);
 
 	std::optional<int> FindRemoveIntArgument(const std::string& name);
+
+	// Removes the first argument that is not a flag and satisfies pred. Returns it, or nullopt if there is none.
+	std::optional<std::string> FindRemoveFirstBareArgument(const std::function<bool(const std::string&)>& pred);
+
+	// Removes "--name <first> <second>": the flag and its two values. Nullopt unless both values are present.
+	std::optional<std::pair<std::string, std::string>> FindRemoveStringPair(const std::string& name);
 
 private:
 	using cmd_it = std::list<std::string>::iterator;

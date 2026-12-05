@@ -1296,8 +1296,9 @@ public:
 		uint16_t biosParameter[SERIAL_MAX_PORTS] = {0};
 		auto section = static_cast<SectionProp*>(sec);
 
-		const PropPath *pbFilename = section->GetPath("phonebookfile");
-		MODEM_ReadPhonebook(pbFilename->realpath);
+		const auto phonebook_file = get_resource_path(
+		        section->GetString("phonebookfile"));
+		MODEM_ReadPhonebook(phonebook_file);
 
 		char s_property[] = "serialx";
 		for (uint8_t i = 0; i < SERIAL_MAX_PORTS; ++i) {
@@ -1448,7 +1449,7 @@ static void add_serial_config_settings(SectionProp& section)
 	pmulti_remain->GetSection()->AddString("parameters", WhenIdle, "");
 	pmulti_remain->SetHelp("See 'serial1' ('disabled' by default).");
 
-	pstring = section.AddPath("phonebookfile", OnlyAtStart, "phonebook.txt");
+	pstring = section.AddString("phonebookfile", OnlyAtStart, "phonebook.txt");
 	pstring->SetHelp(
 	        "File used to map fake phone numbers to addresses\n"
 	        "('phonebook.txt' by default).");

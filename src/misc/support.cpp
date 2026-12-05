@@ -13,7 +13,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <random>
@@ -27,6 +26,7 @@
 #include "utils/string_utils.h"
 
 #include "whereami.h"
+#include "rwzfs/rwz.h"
 
 char int_to_char(int val)
 {
@@ -196,7 +196,7 @@ void set_thread_name([[maybe_unused]] std::thread& thread,
 void FILE_closer::operator()(FILE* f) noexcept
 {
 	if (f) {
-		fclose(f);
+		rwz::stdio::fclose(f);
 	}
 }
 
@@ -204,11 +204,11 @@ FILE* open_file(const char* filename, const char* mode)
 {
 #if defined(_WIN32) && defined(__STDC_WANT_SECURE_LIB__)
 	FILE* f;
-	if (0 == fopen_s(&f, filename, mode)) {
+	if (0 == rwz::stdio::fopen_s(&f, filename, mode)) {
 		return f;
 	}
 #else
-	return fopen(filename, mode);
+	return rwz::stdio::fopen(filename, mode);
 #endif
 	return nullptr;
 }
@@ -276,7 +276,7 @@ const std_fs::path& get_executable_path()
 static void maybe_add_path(const std_fs::path& path, std::vector<std_fs::path>& paths)
 {
 	std::error_code ec = {};
-	if (!std_fs::is_directory(path, ec)) {
+	if (!rwz::fs::is_directory(path, ec)) {
 		return;
 	}
 
@@ -284,7 +284,7 @@ static void maybe_add_path(const std_fs::path& path, std::vector<std_fs::path>& 
 	// and then checking if it already exists in the paths vector.
 	// Ex: /usr/share/dosbox-staging and get_executable_path() /../share can
 	// point to the same location
-	const auto canonical_path = std_fs::canonical(path, ec);
+	const auto canonical_path = rwz::fs::canonical(path, ec);
 
 	if (ec) {
 		LOG_ERR("RESOURCE: Failed to canonicalize path '%s': %s",
@@ -412,14 +412,14 @@ std_fs::path get_resource_path(const std_fs::path& name)
 	std::error_code ec;
 
 	// Handle an absolute path
-	if (std_fs::exists(name, ec)) {
+	if (rwz::fs::exists(name, ec)) {
 		return name;
 	}
 
 	// Try the resource paths
 	for (const auto& parent : get_resource_parent_paths()) {
 		const auto resource = parent / name;
-		if (std_fs::exists(resource, ec)) {
+		if (rwz::fs::exists(resource, ec)) {
 			return resource;
 		}
 	}
@@ -435,12 +435,11 @@ std::vector<std_fs::path> get_directory_entries(
         const std_fs::path& dir, const std::string_view files_ext,
         const bool only_regular_files)
 {
-	using namespace std_fs;
 	std::vector<std_fs::path> files = {};
 
 	// Check if the directory exists
 	std::error_code ec = {};
-	if (!std_fs::is_directory(dir, ec)) {
+	if (!rwz::fs::is_directory(dir, ec)) {
 		return files;
 	}
 
@@ -448,10 +447,10 @@ std::vector<std_fs::path> get_directory_entries(
 	assert(files_ext.length() && files_ext[0] == '.');
 
 	// Keep recursing past permission issues and follow symlinks
-	constexpr auto idir_opts = directory_options::skip_permission_denied |
-	                           directory_options::follow_directory_symlink;
+	constexpr auto idir_opts = std_fs::directory_options::skip_permission_denied |
+	                           std_fs::directory_options::follow_directory_symlink;
 
-	for (const auto& entry : recursive_directory_iterator(dir, idir_opts, ec)) {
+	for (const auto& entry : rwz::fs::recursive_directory_iterator(dir, idir_opts, ec)) {
 		if (ec) {
 			// Problem iterating, so skip the directory
 			break;
@@ -513,7 +512,7 @@ std::vector<uint8_t> load_resource_blob(const std_fs::path& name,
 {
 	const auto resource_path = get_resource_path(name);
 
-	std::ifstream file(resource_path, std::ios::binary);
+	rwz::stdio::file_istream file(resource_path, std::ios::binary);
 
 	if (!file.is_open()) {
 		if (importance == ResourceImportance::Optional) {
@@ -553,45 +552,41 @@ bool path_exists(const std_fs::path& path)
 {
 	// avoid exceptions
 	std::error_code ec;
-	return std_fs::exists(path, ec);
+	return rwz::fs::exists(path, ec);
 }
 
 bool is_writable(const std_fs::path& p)
 {
-	using namespace std_fs;
-
 	// avoid exceptions
 	std::error_code ec = {};
 	//
-	const auto p_status = status(p, ec);
+	const auto p_status = rwz::fs::status(p, ec);
 	if (ec) {
 		return false;
 	}
 
 	const auto perms = p_status.permissions();
 
-	return ((perms & perms::owner_write) != perms::none ||
-	        (perms & perms::group_write) != perms::none ||
-	        (perms & perms::others_write) != perms::none);
+	return ((perms & std_fs::perms::owner_write) != std_fs::perms::none ||
+	        (perms & std_fs::perms::group_write) != std_fs::perms::none ||
+	        (perms & std_fs::perms::others_write) != std_fs::perms::none);
 }
 
 bool is_readable(const std_fs::path& p)
 {
-	using namespace std_fs;
-
 	// avoid exceptions
 	std::error_code ec = {};
 
-	const auto p_status = status(p, ec);
+	const auto p_status = rwz::fs::status(p, ec);
 	if (ec) {
 		return false;
 	}
 
 	const auto perms = p_status.permissions();
 
-	return ((perms & perms::owner_read) != perms::none ||
-	        (perms & perms::group_read) != perms::none ||
-	        (perms & perms::others_read) != perms::none);
+	return ((perms & std_fs::perms::owner_read) != std_fs::perms::none ||
+	        (perms & std_fs::perms::group_read) != std_fs::perms::none ||
+	        (perms & std_fs::perms::others_read) != std_fs::perms::none);
 }
 
 bool is_readonly(const std_fs::path& p)
@@ -601,8 +596,6 @@ bool is_readonly(const std_fs::path& p)
 
 bool make_writable(const std_fs::path& p)
 {
-	using namespace std_fs;
-
 	// Check
 	if (is_writable(p)) {
 		return true;
@@ -610,7 +603,7 @@ bool make_writable(const std_fs::path& p)
 
 	// Apply
 	std::error_code ec;
-	permissions(p, perms::owner_write, perm_options::add, ec);
+	rwz::fs::permissions(p, std_fs::perms::owner_write, std_fs::perm_options::add, ec);
 
 	// Result and verification
 	if (ec) {
@@ -626,18 +619,16 @@ bool make_writable(const std_fs::path& p)
 
 bool make_readonly(const std_fs::path& p)
 {
-	using namespace std_fs;
-
 	// Check
 	if (is_readonly(p)) {
 		return true;
 	}
 
 	// Apply
-	constexpr auto write_perms = (perms::owner_write | perms::group_write |
-	                              perms::others_write);
+	constexpr auto write_perms = (std_fs::perms::owner_write | std_fs::perms::group_write |
+	                              std_fs::perms::others_write);
 	std::error_code ec;
-	permissions(p, write_perms, perm_options::remove, ec);
+	rwz::fs::permissions(p, write_perms, std_fs::perm_options::remove, ec);
 
 	// Result and verification
 	if (ec) {
