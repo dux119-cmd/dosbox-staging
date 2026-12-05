@@ -6,6 +6,7 @@ add_library(decoders STATIC
   SDL_sound.c
   vorbis.c
   wav.c
+  ../rwzfs/integrations/sdl/rwz_sdl_io.c
 )
 
 target_include_directories(decoders SYSTEM PUBLIC ..)
@@ -21,6 +22,7 @@ endif()
 
 target_link_libraries(decoders
   PRIVATE
+  rwzfs
   SDL3::SDL3
 )
 
