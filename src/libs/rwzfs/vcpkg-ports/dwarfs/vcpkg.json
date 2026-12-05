@@ -1,0 +1,42 @@
+{
+  "name": "dwarfs",
+  "version": "0.15.10",
+  "port-version": 0,
+  "description": "Compressed, read-only, deduplicating archive file system (libdwarfs and its command-line tools).",
+  "homepage": "https://github.com/mhx/dwarfs",
+  "license": "GPL-3.0-only",
+  "dependencies": [
+    "boost-accumulators",
+    "boost-asio",
+    "boost-chrono",
+    "boost-convert",
+    "boost-crc",
+    "boost-filesystem",
+    "boost-process",
+    "boost-program-options",
+    "boost-thread",
+    "boost-uuid",
+    "fmt",
+    "libressl",
+    "nlohmann-json",
+    "pkgconf",
+    "parallel-hashmap",
+    "xxhash",
+    "range-v3",
+    "utfcpp",
+    "zstd",
+    "liblzma",
+    {
+      "name": "libflac",
+      "default-features": false
+    },
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ]
+}
