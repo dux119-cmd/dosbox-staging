@@ -20,6 +20,11 @@ set(VCPKG_USE_HOST_TOOLS ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Generate compile_commands.json for use with LSPs")
 
+# VCPKG's overlays need to be setup before the project block, and we need to
+# add dwarfs's overlay because it's not available in VCPKG
+list(APPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/src/libs/rwzfs/vcpkg-ports")
+list(APPEND VCPKG_OVERLAY_TRIPLETS "${CMAKE_CURRENT_SOURCE_DIR}/src/libs/rwzfs/vcpkg-triplets")
+
 project(dosbox-staging
   LANGUAGES C CXX
   VERSION 0.84.0
@@ -582,6 +587,7 @@ target_link_libraries(dosboxcommon PRIVATE
 
 target_link_libraries(dosbox PRIVATE
   dosboxcommon
+  rwzfs
   SDL3::Headers
 )
 

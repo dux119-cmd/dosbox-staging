@@ -51,6 +51,21 @@ struct CommandLineArguments {
 	std::vector<std::string> set                     = {};
 	std::optional<std::vector<std::string>> editconf = {};
 
+	// rwzfs archives (archive/archive_cli.h)
+	std::string archive_revise                                         = {};
+	std::string archive_revise_date                                    = {};
+	std::string archive_revise_time                                    = {};
+	std::string archive_revise_zone                                    = {};
+	std::string archive_clear_changes                                  = {};
+	std::string archive_create                                         = {};
+	std::string archive_date                                           = {};
+	std::string archive_time                                           = {};
+	std::string archive_zone                                           = {};
+	std::string archive_check                                          = {};
+	std::optional<std::pair<std::string, std::string>> archive_extract = {};
+	std::string archive_mount                                          = {};
+	std::string archive_error                                          = {};
+
 	std::optional<int> socket           = {};
 	std::optional<int> wait_pid         = {};
 	std::optional<std::string> log_name = {};
@@ -72,6 +87,7 @@ private:
 	bool secure_mode = false;
 
 	void ParseArguments();
+	void ParseArchiveArguments();
 
 public:
 	std::vector<std::string> startup_params                 = {};
@@ -83,6 +99,10 @@ public:
 	          overwritten_autoexec_section("overwritten-autoexec")
 	{
 		assert(cmdline);
+
+		// removes the archive options before startup_params is copied
+		ParseArchiveArguments();
+
 		startup_params = cmdline->GetRawArguments();
 		startup_params.emplace(startup_params.begin(),
 		                       cmdline->GetFileName());

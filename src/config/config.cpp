@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
-#include <fstream>
 #include <limits>
 #include <optional>
 #include <regex>
@@ -15,12 +14,14 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "archive/archive_cli.h"
 #include "config/config.h"
 #include "misc/ansi_code_markup.h"
 #include "misc/console.h"
 #include "misc/cross.h"
 #include "misc/notifications.h"
 #include "misc/support.h"
+#include "rwzfs/rwz.h"
 #include "utils/fs_utils.h"
 #include "utils/string_utils.h"
 
@@ -68,7 +69,7 @@ static void write_section(SectionProp& sec, FILE* outfile)
 
 bool Config::WriteConfig(const std_fs::path& path) const
 {
-	FILE* outfile = fopen(path.string().c_str(), "w+t");
+	FILE* outfile = rwz::stdio::fopen(path.string().c_str(), "w+t");
 	if (!outfile) {
 		return false;
 	}
@@ -105,7 +106,7 @@ bool Config::WriteConfig(const std_fs::path& path) const
 		fprintf(outfile, "\n");
 	}
 
-	fclose(outfile);
+	rwz::stdio::fclose(outfile);
 	return true;
 }
 
@@ -218,7 +219,7 @@ bool Config::ParseConfigFile(const std::string& type,
 {
 	std::error_code ec;
 	const std_fs::path cfg_path = config_file_name;
-	const auto canonical_path   = std_fs::canonical(cfg_path, ec);
+	const auto canonical_path   = rwz::fs::canonical(cfg_path, ec);
 
 	if (ec) {
 		return false;
@@ -230,7 +231,7 @@ bool Config::ParseConfigFile(const std::string& type,
 		return true;
 	}
 
-	std::ifstream input_stream(canonical_path);
+	rwz::stdio::file_istream input_stream(canonical_path);
 	if (!input_stream) {
 		return false;
 	}
@@ -588,7 +589,7 @@ void Config::ParseArguments()
 
 	arguments.version = cmdline->FindRemoveBoolArgument("version", 'V');
 	arguments.help    = (cmdline->FindRemoveBoolArgument("help", 'h') ||
-                          cmdline->FindRemoveBoolArgument("help", '?'));
+	                     cmdline->FindRemoveBoolArgument("help", '?'));
 
 	arguments.working_dir = cmdline->FindRemoveStringArgument("working-dir");
 	arguments.lang    = cmdline->FindRemoveStringArgument("lang");
@@ -602,6 +603,74 @@ void Config::ParseArguments()
 	arguments.set  = cmdline->FindRemoveVectorArgument("set");
 
 	arguments.editconf = cmdline->FindRemoveOptionalArgument("editconf");
+}
+
+// The rwzfs archive options. Removed from the command line before
+// startup_params is copied, so DOSBox never sees them or the archive's name: a
+// mounted archive's root becomes the working directory instead (see main.cpp).
+// Optional, in order, after --create-archive or --revise-archive <path>: a
+// date; a time only after a date; a zone only after a time. Taken from the bare
+// arguments that follow, so they are never passed on to DOSBox.
+static void TakeArchiveTime(CommandLine& cmdline, std::string& date,
+                            std::string& time, std::string& zone)
+{
+	const auto take = [&](const std::function<bool(const std::string&)>& matches) {
+		return cmdline.FindRemoveFirstBareArgument(matches).value_or(
+		        std::string{});
+	};
+	date = take(archive_cli::is_archive_date);
+	if (!date.empty()) {
+		time = take(archive_cli::is_archive_time);
+	}
+	if (!time.empty()) {
+		zone = take(archive_cli::is_archive_zone);
+	}
+}
+
+void Config::ParseArchiveArguments()
+{
+	auto& args = arguments;
+	args.archive_revise = cmdline->FindRemoveStringArgument("revise-archive");
+	if (!args.archive_revise.empty()) {
+		TakeArchiveTime(*cmdline,
+		                args.archive_revise_date,
+		                args.archive_revise_time,
+		                args.archive_revise_zone);
+	}
+	args.archive_clear_changes = cmdline->FindRemoveStringArgument(
+	        "clear-archive-changes");
+	args.archive_create = cmdline->FindRemoveStringArgument("create-archive");
+	if (!args.archive_create.empty()) {
+		TakeArchiveTime(*cmdline,
+		                args.archive_date,
+		                args.archive_time,
+		                args.archive_zone);
+	}
+	args.archive_check = cmdline->FindRemoveStringArgument("check-archive");
+	args.archive_extract = cmdline->FindRemoveStringPair("extract-archive");
+
+	const auto bare = cmdline->FindRemoveFirstBareArgument(
+	        [](const std::string& arg) {
+		        return archive_cli::is_archive_name(arg);
+	        });
+	if (bare) {
+		args.archive_mount = *bare;
+	}
+
+	const auto actions = static_cast<int>(!args.archive_revise.empty()) +
+	                     static_cast<int>(!args.archive_clear_changes.empty()) +
+	                     static_cast<int>(!args.archive_create.empty()) +
+	                     static_cast<int>(!args.archive_check.empty()) +
+	                     static_cast<int>(args.archive_extract.has_value());
+	if (cmdline->FindRemoveFirstBareArgument([](const std::string& arg) {
+		    return archive_cli::is_archive_name(arg);
+	    })) {
+		args.archive_error = "only one archive can be given on the command line";
+	} else if (actions > 1) {
+		args.archive_error = "only one of --revise-archive, --clear-archive-changes, --create-archive, --extract-archive and --check-archive can be given";
+	} else if (actions == 1 && !args.archive_mount.empty()) {
+		args.archive_error = "an archive cannot be given with --revise-archive, --clear-archive-changes, --create-archive, --extract-archive or --check-archive";
+	}
 }
 
 static std::string make_scoped_setting_name(const std::string& section_name,

@@ -482,3 +482,31 @@ std::optional<int> CommandLine::FindRemoveIntArgument(const std::string& name)
 {
 	return parse_int(FindRemoveStringArgument(name));
 }
+
+std::optional<std::string> CommandLine::FindRemoveFirstBareArgument(
+        const std::function<bool(const std::string&)>& pred)
+{
+        for (auto it = cmds.begin(); it != cmds.end(); ++it) {
+                if (!it->empty() && (*it)[0] != '-' && pred(*it)) {
+                        std::string value = *it;
+                        cmds.erase(it);
+                        return value;
+                }
+        }
+        return {};
+}
+
+std::optional<std::pair<std::string, std::string>> CommandLine::FindRemoveStringPair(
+        const std::string& name)
+{
+        const auto first = FindRemoveStringArgument(name);
+        if (first.empty()) {
+                return {};
+        }
+	const auto second = FindRemoveFirstBareArgument(
+	        [](const std::string&) { return true; });
+        if (!second) {
+                return {};
+        }
+        return std::make_pair(first, *second);
+}

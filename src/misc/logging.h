@@ -5,7 +5,6 @@
 #ifndef DOSBOX_LOGGING_H
 #define DOSBOX_LOGGING_H
 
-#include <cstdio>
 #include <optional>
 #include <string>
 #include <vector>
