@@ -258,6 +258,8 @@
 #include <iostream>
 #endif // SI_SUPPORT_IOSTREAMS
 
+#include "rwzfs/rwz.h"
+
 #ifdef _DEBUG
 #ifndef assert
 #include <cassert>
@@ -1332,10 +1334,10 @@ inline bool GetFileSize(FILE *a_fpFile, size_t &a_uSize) {
   a_uSize = 0;
 
 #if defined(_WIN32) && !defined(_WIN32_WCE)
-  if (_fseeki64(a_fpFile, 0, SEEK_END) != 0) {
+  if (rwz::stdio::fseeko(a_fpFile, 0, SEEK_END) != 0) {
     return false;
   }
-  const __int64 nSize = _ftelli64(a_fpFile);
+  const __int64 nSize = rwz::stdio::ftello(a_fpFile);
   if (nSize < 0) {
     return false;
   }
@@ -1348,15 +1350,15 @@ inline bool GetFileSize(FILE *a_fpFile, size_t &a_uSize) {
     return false;
   }
   a_uSize = static_cast<size_t>(nSize);
-  if (_fseeki64(a_fpFile, 0, SEEK_SET) != 0) {
+  if (rwz::stdio::fseeko(a_fpFile, 0, SEEK_SET) != 0) {
     return false;
   }
   return true;
 #elif defined(_POSIX_VERSION) || defined(__unix__) || defined(__APPLE__)
-  if (fseeko(a_fpFile, 0, SEEK_END) != 0) {
+  if (rwz::stdio::fseeko(a_fpFile, 0, SEEK_END) != 0) {
     return false;
   }
-  const off_t nSize = ftello(a_fpFile);
+  const off_t nSize = rwz::stdio::ftello(a_fpFile);
   if (nSize < 0) {
     return false;
   }
@@ -1369,15 +1371,15 @@ inline bool GetFileSize(FILE *a_fpFile, size_t &a_uSize) {
     return false;
   }
   a_uSize = static_cast<size_t>(nSize);
-  if (fseeko(a_fpFile, 0, SEEK_SET) != 0) {
+  if (rwz::stdio::fseeko(a_fpFile, 0, SEEK_SET) != 0) {
     return false;
   }
   return true;
 #else
-  if (fseek(a_fpFile, 0, SEEK_END) != 0) {
+  if (rwz::stdio::fseek(a_fpFile, 0, SEEK_END) != 0) {
     return false;
   }
-  const long nSize = ftell(a_fpFile);
+  const long nSize = rwz::stdio::ftell(a_fpFile);
   if (nSize < 0) {
     return false;
   }
@@ -1386,7 +1388,7 @@ inline bool GetFileSize(FILE *a_fpFile, size_t &a_uSize) {
     return false;
   }
   a_uSize = static_cast<size_t>(nSize);
-  if (fseek(a_fpFile, 0, SEEK_SET) != 0) {
+  if (rwz::stdio::fseek(a_fpFile, 0, SEEK_SET) != 0) {
     return false;
   }
   return true;
@@ -1399,15 +1401,15 @@ SI_Error CSimpleIniTempl<SI_CHAR, SI_STRLESS, SI_CONVERTER>::LoadFile(
     const char *a_pszFile) {
   FILE *fp = NULL;
 #if __STDC_WANT_SECURE_LIB__ && !_WIN32_WCE
-  fopen_s(&fp, a_pszFile, "rb");
+  rwz::stdio::fopen_s(&fp, a_pszFile, "rb");
 #else  // !__STDC_WANT_SECURE_LIB__
-  fp = fopen(a_pszFile, "rb");
+  fp = rwz::stdio::fopen(a_pszFile, "rb");
 #endif // __STDC_WANT_SECURE_LIB__
   if (!fp) {
     return SI_FILE;
   }
   SI_Error rc = LoadFile(fp);
-  fclose(fp);
+  rwz::stdio::fclose(fp);
   return rc;
 }
 
@@ -1418,14 +1420,14 @@ SI_Error CSimpleIniTempl<SI_CHAR, SI_STRLESS, SI_CONVERTER>::LoadFile(
 #ifdef _WIN32
   FILE *fp = NULL;
 #if __STDC_WANT_SECURE_LIB__ && !_WIN32_WCE
-  _wfopen_s(&fp, a_pwszFile, L"rb");
+  rwz::stdio::wfopen_s(&fp, a_pwszFile, L"rb");
 #else  // !__STDC_WANT_SECURE_LIB__
-  fp = _wfopen(a_pwszFile, L"rb");
+  fp = rwz::stdio::wfopen(a_pwszFile, L"rb");
 #endif // __STDC_WANT_SECURE_LIB__
   if (!fp)
     return SI_FILE;
   SI_Error rc = LoadFile(fp);
-  fclose(fp);
+  rwz::stdio::fclose(fp);
   return rc;
 #else  // !_WIN32 (therefore SI_CONVERT_ICU)
   char *szFile = NULL;
@@ -1459,7 +1461,7 @@ CSimpleIniTempl<SI_CHAR, SI_STRLESS, SI_CONVERTER>::LoadFile(FILE *a_fpFile) {
   pData[uSize] = 0;
 
   // load data into buffer
-  size_t uRead = fread(pData, sizeof(char), uSize, a_fpFile);
+  size_t uRead = rwz::stdio::fread(pData, sizeof(char), uSize, a_fpFile);
   if (uRead != uSize) {
     delete[] pData;
     return SI_FILE;
@@ -2569,14 +2571,14 @@ SI_Error CSimpleIniTempl<SI_CHAR, SI_STRLESS, SI_CONVERTER>::SaveFile(
     const char *a_pszFile, bool a_bAddSignature) const {
   FILE *fp = NULL;
 #if __STDC_WANT_SECURE_LIB__ && !_WIN32_WCE
-  fopen_s(&fp, a_pszFile, "wb");
+  rwz::stdio::fopen_s(&fp, a_pszFile, "wb");
 #else  // !__STDC_WANT_SECURE_LIB__
-  fp = fopen(a_pszFile, "wb");
+  fp = rwz::stdio::fopen(a_pszFile, "wb");
 #endif // __STDC_WANT_SECURE_LIB__
   if (!fp)
     return SI_FILE;
   SI_Error rc = SaveFile(fp, a_bAddSignature);
-  fclose(fp);
+  rwz::stdio::fclose(fp);
   return rc;
 }
 
@@ -2587,14 +2589,14 @@ SI_Error CSimpleIniTempl<SI_CHAR, SI_STRLESS, SI_CONVERTER>::SaveFile(
 #ifdef _WIN32
   FILE *fp = NULL;
 #if __STDC_WANT_SECURE_LIB__ && !_WIN32_WCE
-  _wfopen_s(&fp, a_pwszFile, L"wb");
+  rwz::stdio::wfopen_s(&fp, a_pwszFile, L"wb");
 #else  // !__STDC_WANT_SECURE_LIB__
-  fp = _wfopen(a_pwszFile, L"wb");
+  fp = rwz::stdio::wfopen(a_pwszFile, L"wb");
 #endif // __STDC_WANT_SECURE_LIB__
   if (!fp)
     return SI_FILE;
   SI_Error rc = SaveFile(fp, a_bAddSignature);
-  fclose(fp);
+  rwz::stdio::fclose(fp);
   return rc;
 #else  // !_WIN32 (therefore SI_CONVERT_ICU)
   char *szFile = NULL;
@@ -3638,6 +3640,7 @@ public:
  * SI_NoCase class instead.
  */
 #include <mbstring.h>
+#include "rwzfs/rwz.h"
 template <class SI_CHAR> struct SI_NoCase {
   bool operator()(const SI_CHAR *pLeft, const SI_CHAR *pRight) const {
     if (sizeof(SI_CHAR) == sizeof(char)) {

@@ -28,8 +28,10 @@
 #include "misc/cross.h"
 #include "shell/command_line.h"
 #include "shell/shell.h"
+#include "archive/archive_cli.h"
 #include "utils/checks.h"
 #include "utils/env_utils.h"
+#include "rwzfs/rwz.h"
 
 CHECK_NARROWING();
 
@@ -173,6 +175,9 @@ static void register_command_line_help_message()
 	        "PATH                       If PATH is a directory, it's mounted as C:.\n"
 	        "                           If PATH is a bootable disk image (IMA/IMG), it's booted.\n"
 	        "                           If PATH is a CD-ROM image (CUE/ISO), it's mounted as D:.\n"
+	        "                           If PATH is a Deduplicating Warp-speed Advanced Read-only\n"
+			"                             File System (*.dwarfs or *.dfs), DOSBox starts inside\n"
+			"                             the virtual filesystem as if it were a directory.\n"
 	        "                           If PATH is a DOS executable (BAT/COM/EXE), it's parent\n"
 	        "                           path is mounted as C: and the executable is run. When\n"
 	        "                           the executable exits, DOSBox Staging quits.\n"
@@ -243,6 +248,31 @@ static void register_command_line_help_message()
 	        "  --noconsole              Hide the console window with the logs.\n"
 	        "\n"
 #endif
+			"DwarFS archive management:\n"
+	        "\n"
+	        "  --create-archive <dir> [YYYY-MM-DD [HH:MM:SS] [+-TZ]]\n"
+			"                           Create <dir>.dwarfs from the directory <dir>.\n"
+			"                           The content can be can optionally time-stamped\n"
+			"                           to the given year, time, and timezone.\n"
+	        "\n"
+	        "  --revise-archive <archive> [YYYY-MM-DD [HH:MM:SS] [+-TZ]]\\n"
+			"                           Write the archive's saved changes into a new archive\n"
+	        "                           named <archive>-revN, beside the original. The changes\n"
+			"                           are cleared. The content can be can optionally\n"
+			"                           time-stamped to the given year, time, and timezone.\n"
+	        "\n"
+	        "  --extract-archive <archive> <dir>\n"
+	        "                           Extract the archive with its saved changes to the new or\n"
+	        "                           empty directory <dir>.\n"
+	        "\n"
+	        "  --clear-archive-changes <archive>\n"
+	        "                           Delete the archive's saved changes.\n"
+	        "\n"
+	        "  --check-archive <archive>\n"
+			"                           Check the integrity of all blocks in the archive.\n"
+			"                           Note that blocks are also checked passively when read\n"
+			"                           during normal mount operations.\n"
+			"\n"
 	        "  -h, -?, --help           Print help message and exit.\n"
 	        "\n"
 	        "  -V, --version            Print version information and exit.\n");
@@ -348,7 +378,7 @@ static int erase_primary_config_file()
 	}
 
 	std::error_code ec = {};
-	if (!std_fs::remove(path, ec)) {
+	if (!rwz::fs::remove(path, ec)) {
 		fprintf(stderr,
 		        "Cannot delete primary config '%s'",
 		        path.string().c_str());
@@ -376,7 +406,7 @@ static int erase_mapper_file()
 	}
 
 	std::error_code ec = {};
-	if (!std_fs::remove(path, ec)) {
+	if (!rwz::fs::remove(path, ec)) {
 		fprintf(stderr,
 		        "Cannot delete mapper file '%s'",
 		        path.string().c_str());
@@ -471,6 +501,11 @@ static std::optional<int> maybe_handle_command_line_output_only_actions(
 		list_shaders();
 		return 0;
 	}
+	// The archive actions: each runs, logs, and exits. Their options were parsed by Config.
+	if (const auto rc = archive_cli::run_archive_actions(args); rc) {
+			return *rc;
+	}
+
 	return {};
 }
 
@@ -642,7 +677,7 @@ int main(int argc, char* argv[])
 	try {
 		if (!arguments->working_dir.empty()) {
 			std::error_code ec;
-			std_fs::current_path(arguments->working_dir, ec);
+			rwz::fs::current_path(arguments->working_dir, ec);
 			if (ec) {
 				LOG_ERR("Cannot set working directory to '%s'",
 				        arguments->working_dir.c_str());
@@ -678,6 +713,11 @@ int main(int argc, char* argv[])
 		DOSBOX_InitModuleConfigsAndMessages();
 
 		maybe_write_primary_config(*arguments);
+
+		// If we launched with an archive, mount it, but if the mount fails then log and exit
+		if (const auto maybe_mount_failure = archive_cli::mount_archive_argument(*arguments); maybe_mount_failure) {
+				return *maybe_mount_failure;
+		}
 
 		// After DOSBOX_InitModuleConfigsAndMessages() all the config
 		// sections have been registered, so we're ready to parse the

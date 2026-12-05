@@ -3,11 +3,9 @@
 
 #include "utils/fs_utils.h"
 
-// Windows header needed for PathFileExistsW
-#include "Shlwapi.h"
-
 #include "dos/dos.h"
 #include "dos/dos_system.h"
+#include "rwzfs/rwz.h"
 
 std::string to_native_path(const std::string &path) noexcept
 {
@@ -22,7 +20,7 @@ uint16_t local_drive_create_dir(const char* path)
 	if (!windows_utf8_to_utf16(path, utf16_path)) {
 		return DOSERR_ACCESS_DENIED;
 	}
-	if (CreateDirectoryW(utf16_path, nullptr)) {
+	if (rwz::win32::create_directory(utf16_path, nullptr)) {
 		return DOSERR_NONE;
 	}
 	return DOSERR_ACCESS_DENIED;
@@ -41,7 +39,7 @@ uint16_t local_drive_get_attributes(const char* path,
 	if (!windows_utf8_to_utf16(path, utf16_path)) {
 		return DOSERR_ACCESS_DENIED;
 	}
-	const auto win32_attributes = GetFileAttributesW(utf16_path);
+	const auto win32_attributes = rwz::win32::get_file_attributes(utf16_path);
 	if (win32_attributes == INVALID_FILE_ATTRIBUTES) {
 		attributes = 0;
 		return static_cast<uint16_t>(GetLastError());
@@ -58,7 +56,7 @@ uint16_t local_drive_set_attributes(const char* path,
 	if (!windows_utf8_to_utf16(path, utf16_path)) {
 		return DOSERR_ACCESS_DENIED;
 	}
-	if (!SetFileAttributesW(utf16_path, attributes._data)) {
+	if (!rwz::win32::set_file_attributes(utf16_path, attributes._data)) {
 		return static_cast<uint16_t>(GetLastError());
 	}
 
@@ -79,7 +77,7 @@ NativeFileHandle open_native_file(const char* path, const bool write_access)
 	// FILE_FLAG_BACKUP_SEMANTICS is required to open a handle to a
 	// directory (e.g. so FindNext() can query directory timestamps via
 	// get_dos_file_time()); it has no effect when opening regular files.
-	return CreateFileW(utf16_path,
+	return rwz::win32::create_file(utf16_path,
 	                   access,
 	                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 	                   nullptr,
@@ -99,7 +97,7 @@ NativeFileHandle create_native_file(const char* path,
 	                                    ? static_cast<DWORD>(attributes->_data)
 	                                    : FILE_ATTRIBUTE_NORMAL;
 
-	return CreateFileW(utf16_path,
+	return rwz::win32::create_file(utf16_path,
 	                   GENERIC_READ | GENERIC_WRITE,
 	                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 	                   nullptr,
@@ -125,7 +123,7 @@ NativeIoResult read_native_file(const NativeFileHandle handle, uint8_t* buffer,
 			clamped_bytes_requested = max_dword;
 		}
 		DWORD num_bytes_read = 0;
-		const auto success   = ReadFile(handle,
+		const auto success   = rwz::win32::read_file(handle,
                                               buffer + ret.num_bytes,
                                               clamped_bytes_requested,
                                               &num_bytes_read,
@@ -153,7 +151,7 @@ NativeIoResult write_native_file(const NativeFileHandle handle, const uint8_t* b
 			clamped_bytes_requested = max_dword;
 		}
 		DWORD num_bytes_written = 0;
-		const auto success      = WriteFile(handle,
+		const auto success      = rwz::win32::write_file(handle,
                                                buffer + ret.num_bytes,
                                                clamped_bytes_requested,
                                                &num_bytes_written,
@@ -187,7 +185,7 @@ int64_t seek_native_file(const NativeFileHandle handle, const int64_t offset,
 	li.QuadPart = offset;
 
 	// HighPart is both an input and output value
-	li.LowPart = SetFilePointer(handle, li.LowPart, &li.HighPart, win32_seek_type);
+	li.LowPart = rwz::win32::set_file_pointer(handle, li.LowPart, &li.HighPart, win32_seek_type);
 
 	// If we have a large offset, INVALID_SET_FILE_POINTER is also valid as
 	// the low word So we must also check GetLastError() to know if we failed
@@ -200,13 +198,15 @@ int64_t seek_native_file(const NativeFileHandle handle, const int64_t offset,
 
 void close_native_file(const NativeFileHandle handle)
 {
-	CloseHandle(handle);
+	if (!rwz::win32::close_handle(handle)) {
+		LOG_DEBUG("FS: Unable to close a native file handle");
+	}
 }
 
 // Sets the file size to be equal to the current file position
 bool truncate_native_file(const NativeFileHandle handle)
 {
-	return SetEndOfFile(handle);
+	return rwz::win32::set_end_of_file(handle);
 }
 
 DosDateTime get_dos_file_time(const NativeFileHandle handle)
@@ -217,7 +217,7 @@ DosDateTime get_dos_file_time(const NativeFileHandle handle)
 	ret.date        = 1;
 
 	FILETIME write_time = {};
-	if (!GetFileTime(handle, nullptr, nullptr, &write_time)) {
+	if (!rwz::win32::get_file_time(handle, nullptr, nullptr, &write_time)) {
 		return ret;
 	}
 
@@ -273,7 +273,9 @@ void set_dos_file_time(const NativeFileHandle handle, const uint16_t date,
 		return;
 	}
 
-	SetFileTime(handle, nullptr, nullptr, &write_time);
+	if (!rwz::win32::set_file_time(handle, nullptr, nullptr, &write_time)){
+		LOG_DEBUG("FS: Unable to set time on a native file handle");
+	}
 }
 
 // Includes a Windows specific hack.
@@ -305,22 +307,22 @@ bool delete_native_file(const char* path)
 
 	// Create a temporary file inside the same directory as the file to be
 	// deleted. Returns unique identifier on success and 0 on failure.
-	if (GetTempFileNameW(stdpath.parent_path().c_str(), prefix, UniqueNumber, temp_file) ==
+	if (rwz::win32::get_temp_file_name(stdpath.parent_path().c_str(), prefix, UniqueNumber, temp_file) ==
 	    0) {
 		LOG_ERR("FS: Failed to create temp file. Deleting '%s' directly.",
 		        stdpath.string().c_str());
 		// We failed to create a temp file but we should still try to
 		// delete the original file.
-		return DeleteFileW(stdpath.c_str());
+		return rwz::win32::delete_file(stdpath.c_str());
 	}
 
 	// Above function creates the temp file so we replace it here with the
 	// flag MOVEFILE_REPLACE_EXISTING.
-	if (MoveFileExW(stdpath.c_str(), temp_file, MOVEFILE_REPLACE_EXISTING)) {
+	if (rwz::win32::move_file_ex(stdpath.c_str(), temp_file, MOVEFILE_REPLACE_EXISTING)) {
 		// We can immediately delete the temporary file.
 		// Any open handles can be still be read from or written to.
 		// A new file can be created with the original file name.
-		if (!DeleteFileW(temp_file)) {
+		if (!rwz::win32::delete_file(temp_file)) {
 			LOG_ERR("FS: Failed to delete temporary file: '%s'",
 			        std_fs::path(temp_file).string().c_str());
 			// Failed to delete the temp file but the original file
@@ -335,11 +337,11 @@ bool delete_native_file(const char* path)
 	LOG_ERR("FS: Failed to move '%s' to temp file '%s' before delete.",
 	        stdpath.string().c_str(),
 	        std_fs::path(temp_file).string().c_str());
-	if (!DeleteFileW(temp_file)) {
+	if (!rwz::win32::delete_file(temp_file)) {
 		LOG_ERR("FS: Failed to delete temporary file: '%s'",
 		        std_fs::path(temp_file).string().c_str());
 	}
-	return DeleteFileW(stdpath.c_str());
+	return rwz::win32::delete_file(stdpath.c_str());
 }
 
 bool local_drive_remove_dir(const char* path)
@@ -348,12 +350,12 @@ bool local_drive_remove_dir(const char* path)
 	if (!windows_utf8_to_utf16(path, utf16_path)) {
 		return false;
 	}
-	if (RemoveDirectoryW(utf16_path)) {
+	if (rwz::win32::remove_directory(utf16_path)) {
 		return true;
 	}
 	// Windows specific hack: MS-DOS allows removal of read-only directories.
 	// Windows does not. If we have a read-only directory, we need to make it not read-only.
-	DWORD attributes = GetFileAttributesW(utf16_path);
+	DWORD attributes = rwz::win32::get_file_attributes(utf16_path);
 	if (attributes == INVALID_FILE_ATTRIBUTES) {
 		return false;
 	}
@@ -361,15 +363,19 @@ bool local_drive_remove_dir(const char* path)
 		return false;
 	}
 	attributes &= ~FILE_ATTRIBUTE_READONLY;
-	if (!SetFileAttributesW(utf16_path, attributes)) {
+	if (!rwz::win32::set_file_attributes(utf16_path, attributes)) {
 		return false;
 	}
-	if (RemoveDirectoryW(utf16_path)) {
+	if (rwz::win32::remove_directory(utf16_path)) {
 		return true;
 	}
 	// Removal still failed. Restore original attributes.
 	attributes |= FILE_ATTRIBUTE_READONLY;
-	SetFileAttributesW(utf16_path, attributes);
+
+	if (!rwz::win32::set_file_attributes(utf16_path, attributes)){
+		LOG_DEBUG("FS: Unable to set file attributes on '%s'", path);
+	}
+
 	return false;
 }
 
@@ -379,7 +385,7 @@ bool local_drive_path_exists(const char* path)
 	if (!windows_utf8_to_utf16(path, utf16_path)) {
 		return false;
 	}
-	return PathFileExistsW(utf16_path);
+	return rwz::win32::path_file_exists(utf16_path);
 }
 
 bool local_drive_rename_file_or_directory(const char* old_path, const char* new_path)
@@ -392,12 +398,12 @@ bool local_drive_rename_file_or_directory(const char* old_path, const char* new_
 	if (!windows_utf8_to_utf16(new_path, utf16_new_path)) {
 		return false;
 	}
-	return MoveFileW(utf16_old_path, utf16_new_path);
+	return rwz::win32::move_file(utf16_old_path, utf16_new_path);
 }
 
 uint32_t local_drive_get_file_size(const NativeFileHandle handle)
 {
-	const auto size = GetFileSize(handle, nullptr);
+	const auto size = rwz::win32::get_file_size(handle, nullptr);
 	if (size == INVALID_FILE_SIZE) {
 		return 0;
 	}

@@ -45,6 +45,11 @@
     {
       "name": "pkgconf",
       "host": true
+    },
+    "dwarfs",
+    {
+      "name": "libflac",
+      "default-features": false
     }
   ],
   "builtin-baseline": "486a3d0c50d99d9a58d1bbe479a846f62d831c6f",
