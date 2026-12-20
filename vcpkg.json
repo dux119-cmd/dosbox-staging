@@ -13,21 +13,20 @@
     "fluidsynth",
     {
       "name": "sdl3",
+      "default-features": false,
       "platform": "linux",
       "features": [
         "alsa",
-        "ibus",
-        "jack",
-        "sndio",
-        "vulkan",
+        "pipewire",
+        "udev",
         "wayland",
         "wayland-libdecor",
-        "x11",
-        "x11-libthai"
+        "x11"
       ]
     },
     {
       "name": "sdl3",
+      "default-features": false,
       "platform": "!linux",
       "features": [
         {
@@ -48,7 +47,27 @@
     },
     "dwarfs",
     {
+      "name": "pcre2",
+      "default-features": false
+    },
+    {
+      "name": "libxslt",
+      "default-features": false
+    },
+    {
+      "name": "libxml2",
+      "default-features": false
+    },
+    {
       "name": "libflac",
+      "default-features": false
+    },
+    {
+      "name": "gettext",
+      "default-features": false
+    },
+    {
+      "name": "bzip2",
       "default-features": false
     }
   ],
