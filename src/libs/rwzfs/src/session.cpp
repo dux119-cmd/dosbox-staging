@@ -57,7 +57,7 @@ namespace {
 
 // True when the overlay has no saved writes: its data, whiteouts and opaque
 // areas are absent or empty.
-bool overlay_has_no_writes(const std::filesystem::path& overlay_dir)
+bool has_no_overlay_writes(const std::filesystem::path& overlay_dir)
 {
 	for (const char* area : {"data", "whiteouts", "opaque"}) {
 		std::error_code ec = {};
@@ -78,8 +78,10 @@ bool overlay_has_no_writes(const std::filesystem::path& overlay_dir)
 void remove_overlay_if_unused(const std::filesystem::path& archive,
                               const session_options& options)
 {
-	const auto overlay_dir = overlay::overlay_directory(
-	        archive, options.overlay_root, overlay::process_environment());
+	const auto overlay_dir = overlay::overlay_location(archive,
+	                                                   options.overlay_root,
+	                                                   options.overlay_dir,
+	                                                   overlay::process_environment());
 	if (!overlay_dir) {
 		return;
 	}
@@ -87,8 +89,14 @@ void remove_overlay_if_unused(const std::filesystem::path& archive,
 	if (!std::filesystem::exists(*overlay_dir, ec)) {
 		return;
 	}
-	if (overlay_has_no_writes(*overlay_dir)) {
-		std::filesystem::remove_all(*overlay_dir, ec);
+	if (has_no_overlay_writes(*overlay_dir)) {
+		// Only the overlay's own areas are removed: the directory may
+		// be one the user chose, holding other files, which are left
+		// alone.
+		for (const char* area : {"data", "whiteouts", "opaque"}) {
+			std::filesystem::remove_all(*overlay_dir / area, ec);
+		}
+		std::filesystem::remove(*overlay_dir, ec); // only if now empty
 	}
 }
 
@@ -101,6 +109,7 @@ rwz::expected<session, MountError> session::open(const std::filesystem::path& ar
 	if (options.overlay_root) {
 		mount.write_root = *options.overlay_root;
 	}
+	mount.overlay_dir = options.overlay_dir;
 	// The archive mounts at its own path without the extension: c.dwarfs
 	// mounts at c (beside c.dwarfs). Host paths under that name are then
 	// the archive's, and the rest of the host is unchanged. An archive with
@@ -124,6 +133,7 @@ rwz::expected<session, MountError> session::open(const std::filesystem::path& ar
 	}
 	session s(root, archive);
 	s.overlay_root_ = options.overlay_root;
+	s.overlay_dir_  = options.overlay_dir;
 	s.mounted_      = true;
 	return s;
 }
@@ -137,6 +147,7 @@ session::session(session&& other) noexcept
         : root_(std::move(other.root_)),
           archive_(std::move(other.archive_)),
           overlay_root_(std::move(other.overlay_root_)),
+          overlay_dir_(std::move(other.overlay_dir_)),
           mounted_(other.mounted_)
 {
 	other.mounted_ = false;
@@ -149,6 +160,7 @@ session& session::operator=(session&& other) noexcept
 		root_          = std::move(other.root_);
 		archive_       = std::move(other.archive_);
 		overlay_root_  = std::move(other.overlay_root_);
+		overlay_dir_   = std::move(other.overlay_dir_);
 		mounted_       = other.mounted_;
 		other.mounted_ = false;
 	}
@@ -175,6 +187,7 @@ void session::close() noexcept
 	try {
 		session_options options = {};
 		options.overlay_root    = overlay_root_;
+		options.overlay_dir     = overlay_dir_;
 		remove_overlay_if_unused(archive_, options);
 	} catch (...) {
 		// cleanup is best effort: a leftover empty overlay is harmless
@@ -201,8 +214,10 @@ rwz::expected<std::filesystem::path, revise_error> session::revise(const create_
 rwz::expected<void, clear_error> clear_changes(const std::filesystem::path& archive,
                                                const session_options& options)
 {
-	const auto overlay_dir = overlay::overlay_directory(
-	        archive, options.overlay_root, overlay::process_environment());
+	const auto overlay_dir = overlay::overlay_location(archive,
+	                                                   options.overlay_root,
+	                                                   options.overlay_dir,
+	                                                   overlay::process_environment());
 	if (!overlay_dir) {
 		return rwz::unexpected(clear_error::io);
 	}
@@ -217,9 +232,10 @@ rwz::expected<void, clear_error> clear_changes(const std::filesystem::path& arch
 		std::filesystem::remove_all(*overlay_dir / area, rm_ec);
 		ok = ok && !rm_ec;
 	}
-	// Nothing is left of the changes: the overlay directory goes with them.
+	// Nothing is left of the changes: the overlay directory goes with them,
+	// if it is now empty (it may hold other files).
 	std::error_code rm_ec = {};
-	std::filesystem::remove_all(*overlay_dir, rm_ec);
+	std::filesystem::remove(*overlay_dir, rm_ec);
 	if (!ok) {
 		return rwz::unexpected(clear_error::io);
 	}
@@ -252,8 +268,8 @@ void report_if_due(copy_state& state)
 // Copies one view directory into `dest` (created by the caller). Throws
 // std::filesystem::filesystem_error from the view's iteration; the caller
 // reports it as io.
-bool copy_view_tree(const std::filesystem::path& view_dir,
-                    const std::filesystem::path& dest, copy_state& state)
+bool try_copy_view_tree(const std::filesystem::path& view_dir,
+                        const std::filesystem::path& dest, copy_state& state)
 {
 	extract_stats& stats = state.stats;
 	for (const auto& entry : rwz::fs::directory_iterator(view_dir)) {
@@ -275,7 +291,7 @@ bool copy_view_tree(const std::filesystem::path& view_dir,
 				return false;
 			}
 			++stats.directories;
-			if (!copy_view_tree(entry.path(), target, state)) {
+			if (!try_copy_view_tree(entry.path(), target, state)) {
 				return false;
 			}
 		} else if (entry.is_regular_file(ec)) {
@@ -346,7 +362,7 @@ rwz::expected<extract_stats, extract_error> extract_archive(
 	copy_state state  = {};
 	state.on_progress = &on_progress;
 	try {
-		if (!copy_view_tree(opened->root(), dest, state)) {
+		if (!try_copy_view_tree(opened->root(), dest, state)) {
 			return rwz::unexpected(extract_error::io);
 		}
 	} catch (const std::filesystem::filesystem_error&) {
@@ -380,21 +396,21 @@ std::optional<check_error> read_view_tree(const std::filesystem::path& dir,
 				return check_error::damaged;
 			}
 			std::vector<char> buffer(64 * 1024);
-			std::uintmax_t total = 0;
+			std::uintmax_t total_bytes = 0;
 			for (;;) {
 				const std::size_t got = rwz::stdio::fread(
 				        buffer.data(), 1, buffer.size(), in);
 				if (got == 0) {
 					break;
 				}
-				total += got;
+				total_bytes += got;
 			}
 			rwz::stdio::fclose(in);
-			if (total != recorded) {
+			if (total_bytes != recorded) {
 				return check_error::damaged;
 			}
 			++stats.files;
-			stats.bytes += total;
+			stats.bytes += total_bytes;
 		}
 	}
 	return std::nullopt;
@@ -434,19 +450,20 @@ rwz::expected<check_stats, check_error> check_archive(const std::filesystem::pat
 namespace {
 
 // Adds the size of the regular files under dir (a host path or a mounted view)
-// to total. Returns false, and stops counting, once total is over cap.
-bool add_tree_size(const std::filesystem::path& dir, std::uintmax_t cap,
-                   std::uintmax_t& total)
+// to total_bytes. Returns false, and stops counting, once total_bytes is over
+// max_bytes.
+bool try_add_tree_size(const std::filesystem::path& dir,
+                       std::uintmax_t max_bytes, std::uintmax_t& total_bytes)
 {
 	for (const auto& entry : rwz::fs::directory_iterator(dir)) {
 		std::error_code ec = {};
 		if (entry.is_directory(ec)) {
-			if (!add_tree_size(entry.path(), cap, total)) {
+			if (!try_add_tree_size(entry.path(), max_bytes, total_bytes)) {
 				return false;
 			}
 		} else if (entry.is_regular_file(ec)) {
-			total += entry.file_size();
-			if (total > cap) {
+			total_bytes += entry.file_size();
+			if (total_bytes > max_bytes) {
 				return false;
 			}
 		}
@@ -464,13 +481,14 @@ create_options profile_for(const std::filesystem::path& source,
 {
 	// Only the tiers with a bound need the walk: past the largest bounded
 	// tier, the tree is in the last tier anyway.
-	const std::uintmax_t bounded_limit =
+	// The last tier is unbounded, so the bound is the one before it.
+	const std::uintmax_t max_bounded_bytes =
 	        kSizeTiers[std::size(kSizeTiers) - 2].max_bytes;
-	std::uintmax_t total = 0;
-	add_tree_size(source, bounded_limit, total);
+	std::uintmax_t total_bytes = 0;
+	try_add_tree_size(source, max_bounded_bytes, total_bytes);
 	const size_tier* tier = &kSizeTiers[std::size(kSizeTiers) - 1];
 	for (const auto& candidate : kSizeTiers) {
-		if (total <= candidate.max_bytes) {
+		if (total_bytes <= candidate.max_bytes) {
 			tier = &candidate;
 			break;
 		}
@@ -512,7 +530,7 @@ rwz::expected<std::filesystem::path, create_error> archive_directory(
 	if (!out.has_parent_path()) {
 		out = std::filesystem::current_path(ec) / out;
 	}
-	if (std::filesystem::exists(out, ec)) {
+	if (!options.force && std::filesystem::exists(out, ec)) {
 		return rwz::unexpected(create_error::already_exists);
 	}
 

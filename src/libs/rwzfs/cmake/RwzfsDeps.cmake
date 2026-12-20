@@ -75,7 +75,9 @@ if(RWZFS_WITH_DWARFS)
 
   elseif(RWZFS_DEPS STREQUAL "scripts")
     set(_prefix "${RWZFS_DEPS_DIR}")
-    file(GLOB _recipe_files CONFIGURE_DEPENDS "${RWZFS_SCRIPTS_DIR}/*")
+    # The recipe is the scripts plus the source patches dwarfs.sh applies (they live with the vcpkg port).
+    file(GLOB _recipe_files CONFIGURE_DEPENDS "${RWZFS_SCRIPTS_DIR}/*"
+         "${RWZFS_SCRIPTS_DIR}/../../vcpkg-ports/dwarfs/*")
     list(SORT _recipe_files)
     rwzfs_recipe_hash(_recipe ${_recipe_files})
     set(_stamp "${_prefix}/.rwz-recipe")

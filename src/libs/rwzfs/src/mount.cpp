@@ -32,8 +32,11 @@ MountError mount_archive(const stdfs::path& archive, const stdfs::path& mountpoi
 	if (!rwz::fs::mounts::is_valid_mountpoint(mountpoint)) {
 		return MountError::MountPointInvalid;
 	}
-	const auto overlay_dir = rwz::overlay::overlay_directory(
-	        archive, options.write_root, rwz::overlay::process_environment());
+	const auto overlay_dir = rwz::overlay::overlay_location(
+	        archive,
+	        options.write_root,
+	        options.overlay_dir,
+	        rwz::overlay::process_environment());
 	if (!overlay_dir) {
 		return overlay_dir.error() == rwz::overlay::overlay_error::write_root_relative
 		             ? MountError::WriteRootInvalid
@@ -56,11 +59,6 @@ MountError mount_archive(const stdfs::path& archive, const stdfs::path& mountpoi
 		return MountError::OpenFailed;
 	}
 	return MountError::None;
-}
-
-bool unmount_archive(const stdfs::path& mountpoint)
-{
-	return rwz::fs::mounts::remove(mountpoint).has_value();
 }
 
 } // namespace rwz

@@ -26,8 +26,8 @@ inline constexpr unsigned kDefaultWindowStep = 2;
 
 // The size tiers of a directory (or a mounted view): the first tier whose bound
 // the tree is no bigger than. The settings are the same for every tier, except
-// the compression, the block size, the lookback, and the .wav categorizer, which
-// applies to any tier that has .wav files.
+// the compression, the block size, the lookback, and the .wav categorizer,
+// which applies to any tier that has .wav files.
 struct size_tier {
 	// Up to this many bytes (inclusive) the tier applies.
 	std::uintmax_t max_bytes;
@@ -46,16 +46,16 @@ struct size_tier {
 
 inline constexpr size_tier kSizeTiers[] = {
         // Tiny: up to 64 MiB, lzma, 16 MiB blocks, 1 lookback block, window 12,
-	// step 1.
+        // step 1.
         {                               64ULL << 20, "lzma:level=9:mf=bt4", 24,  1, 12, 1},
         // Small: up to 256 MiB, zstd, 8 MiB blocks, 2 lookback blocks, window
-	// 6, step 2.
+        // 6, step 2.
         {                              256ULL << 20,       "zstd:level=22", 23,  2,  6, 2},
         // Medium: up to 384 MiB, zstd, 4 MiB blocks, 8 lookback blocks, window
-	// 6, step 2.
+        // 6, step 2.
         {                              384ULL << 20,       "zstd:level=22", 22,  8,  6, 2},
         // Large: beyond 384 MiB, zstd, 2 MiB blocks, 12 lookback blocks, window
-	// 6, step 2.
+        // 6, step 2.
         {std::numeric_limits<std::uintmax_t>::max(),       "zstd:level=22", 21, 12,  6, 2},
 };
 
@@ -70,6 +70,11 @@ struct create_progress {
 	                    // finished
 };
 
+// The longest archive label, in bytes (the superblock's field, less its null).
+inline constexpr std::size_t kMaxLabelLength = 63;
+// The UUID of an archive that has none, and the default: the nil UUID.
+inline constexpr const char* kNilUuid = "nil";
+
 struct create_options {
 	std::string compression{kDefaultCompression}; // data blocks
 	// Messages from the archive writer (dwarfs's own log), one per line.
@@ -78,10 +83,19 @@ struct create_options {
 	// Called about every progress_interval while writing, and once more
 	// when done (create_progress::final).
 	std::function<void(const create_progress&)> on_progress;
-	std::chrono::milliseconds progress_interval{2000};
+	std::chrono::milliseconds progress_interval{2500};
 	// Every inode gets this time (Unix seconds), as mkdwarfs --set-time.
 	// Empty: the files' own times.
 	std::optional<std::uint64_t> timestamp{};
+	// The archive's label, at most kMaxLabelLength bytes with no null
+	// bytes. Empty: no label.
+	std::string fs_label{};
+	// The archive's UUID: its canonical form, or "random" for a new one.
+	// Unset: the nil UUID (kNilUuid).
+	std::optional<std::string> uuid{};
+	// Overwrite an existing archive of the same name. Without it, an
+	// existing archive is an error (create_error::already_exists).
+	bool force = false;
 	// The block size as a power of two (20 = 1 MiB). The default lets the
 	// size tier decide.
 	unsigned block_size_bits{kDefaultBlockSizeBits};

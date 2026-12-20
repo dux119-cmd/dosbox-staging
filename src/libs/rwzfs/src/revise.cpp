@@ -2,8 +2,10 @@
 #include "rwzfs/expected.h"
 
 #include <cassert>
-#include <cctype>
+#include <charconv>
+#include <cstring>
 #include <ctime>
+#include <limits>
 #include <system_error>
 
 #include "rwzfs/archive/create_view.h"
@@ -31,28 +33,32 @@ void split_name(const std::string& name, std::string& stem, std::string& ext)
 }
 
 // If `stem` ends in "-rev<digits>", returns the number and strips the suffix
-// from `base`.
-bool take_revision(const std::string& stem, std::string& base, unsigned long& number)
+// from `base`. A number too large for `number` is not a revision.
+bool try_take_revision(const std::string& stem, std::string& base, unsigned long& number)
 {
 	const auto pos = stem.rfind(kRevPrefix);
 	if (pos == std::string::npos || pos == 0) {
 		return false;
 	}
-	const auto digits = stem.substr(pos + 4);
-	if (digits.empty()) {
+	const std::string_view digits = std::string_view(stem).substr(
+	        pos + std::strlen(kRevPrefix));
+	unsigned long parsed    = 0;
+	const auto [end, ec]    = std::from_chars(digits.data(),
+	                                          digits.data() + digits.size(),
+	                                          parsed);
+	const bool whole_digits = ec == std::errc{} &&
+	                          end == digits.data() + digits.size();
+	const bool can_increment = parsed <
+	                           std::numeric_limits<unsigned long>::max();
+	if (!whole_digits || !can_increment) {
 		return false;
 	}
-	for (const char c : digits) {
-		if (!std::isdigit(static_cast<unsigned char>(c))) {
-			return false;
-		}
-	}
 	base   = stem.substr(0, pos);
-	number = std::stoul(digits);
+	number = parsed;
 	return true;
 }
 
-bool overlay_has_changes(const stdfs::path& overlay)
+bool has_overlay_changes(const stdfs::path& overlay)
 {
 	std::error_code ec;
 	for (const char* area : {"data", "whiteouts", "opaque"}) {
@@ -83,7 +89,7 @@ std::string next_revision_name(const stdfs::path& archive_file)
 	split_name(archive_file.filename().string(), stem, ext);
 	std::string base     = stem;
 	unsigned long number = 0;
-	if (take_revision(stem, base, number)) {
+	if (try_take_revision(stem, base, number)) {
 		return base + kRevPrefix + std::to_string(number + 1) + ext;
 	}
 	return stem + kRevPrefix + "1" + ext;
@@ -97,7 +103,7 @@ rwz::expected<stdfs::path, revise_error> revise_archive(const stdfs::path& mount
 	if (!archive || !route || !route->backend || !route->rel.empty()) {
 		return rwz::unexpected(revise_error::mount_not_found);
 	}
-	if (route->overlay.empty() || !overlay_has_changes(route->overlay)) {
+	if (route->overlay.empty() || !has_overlay_changes(route->overlay)) {
 		return rwz::unexpected(revise_error::no_changes);
 	}
 

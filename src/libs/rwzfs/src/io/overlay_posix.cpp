@@ -60,11 +60,11 @@ std::map<int, write_fd>& table()
 	return *t;
 }
 
-bool readable(int flags)
+bool is_readable_flags(int flags)
 {
 	return (flags & O_ACCMODE) != O_WRONLY;
 }
-bool writable(int flags)
+bool is_writable_flags(int flags)
 {
 	return (flags & O_ACCMODE) != O_RDONLY;
 }
@@ -97,8 +97,8 @@ void sync_with_overlay(write_fd& f)
 	if (f.host >= 0) {
 		return;
 	}
-	const auto n = cow::lookup(f.l);
-	if (n && n->where == cow::origin::overlay) {
+	const auto found = cow::lookup(f.l);
+	if (found && found->where == cow::origin::overlay) {
 		ensure_host(f);
 	}
 }
@@ -112,12 +112,12 @@ int open(const route& r, int flags, mode_t mode)
 	const auto l = cow::layer_of(r);
 	constexpr int kWriteFlags = O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND;
 	if ((flags & kWriteFlags) == 0) {
-		const auto n = cow::lookup(l);
-		if (!n) {
+		const auto found = cow::lookup(l);
+		if (!found) {
 			return fail(ENOENT);
 		}
-		if (n->where == cow::origin::overlay) {
-			return ::open(n->host.c_str(), flags, mode);
+		if (found->where == cow::origin::overlay) {
+			return ::open(found->host.c_str(), flags, mode);
 		}
 		return aio::open(r, flags); // archive entry, visible through
 		                            // the overlay
@@ -125,14 +125,14 @@ int open(const route& r, int flags, mode_t mode)
 	const bool create    = (flags & O_CREAT) != 0;
 	const bool exclusive = (flags & O_EXCL) != 0;
 	const bool truncate  = (flags & O_TRUNC) != 0;
-	const auto n         = cow::lookup(l);
+	const auto found     = cow::lookup(l);
 	// Only a write-open of an archive-only file, without truncation, is
 	// deferred. Everything else changes the overlay now: creating,
 	// truncating, or writing a file already in the overlay.
-	const bool deferred = n && n->where == cow::origin::archive &&
+	const bool deferred = found && found->where == cow::origin::archive &&
 	                      !truncate && !exclusive;
 	if (deferred) {
-		if (n->info.type == rwz::archive::kind::directory) {
+		if (found->info.type == rwz::archive::kind::directory) {
 			return fail(EISDIR);
 		}
 		const int fd = aio::allocate_fd();
@@ -164,19 +164,19 @@ ssize_t read(int fd, void* buf, std::size_t count)
 	}
 	auto& f = it->second;
 	assert(!f.l.overlay.empty()); // an overlay descriptor always has its layer
-	if (!readable(f.flags)) {
+	if (!is_readable_flags(f.flags)) {
 		return fail(EBADF);
 	}
 	sync_with_overlay(f);
 	if (f.host >= 0) {
 		return ::read(f.host, buf, count);
 	}
-	const auto n = cow::lookup(f.l);
-	if (!n) {
+	const auto found = cow::lookup(f.l);
+	if (!found) {
 		return fail(ENOENT);
 	}
 	std::error_code ec;
-	const auto got = f.l.backend->read(n->info.inode,
+	const auto got = f.l.backend->read(found->info.inode,
 	                                   static_cast<char*>(buf),
 	                                   count,
 	                                   static_cast<std::uint64_t>(f.offset),
@@ -197,7 +197,7 @@ ssize_t write(int fd, const void* buf, std::size_t count)
 	}
 	auto& f = it->second;
 	assert(!f.l.overlay.empty()); // an overlay descriptor always has its layer
-	if (!writable(f.flags)) {
+	if (!is_writable_flags(f.flags)) {
 		return fail(EBADF);
 	}
 	if (ensure_host(f) != 0) {
@@ -218,15 +218,15 @@ off_t seek(int fd, off_t offset, int whence)
 	if (f.host >= 0) {
 		return ::lseek(f.host, offset, whence);
 	}
-	const auto n = cow::lookup(f.l);
-	if (!n) {
+	const auto found = cow::lookup(f.l);
+	if (!found) {
 		return fail(ENOENT);
 	}
 	off_t base = 0;
 	switch (whence) {
 	case SEEK_SET: base = 0; break;
 	case SEEK_CUR: base = f.offset; break;
-	case SEEK_END: base = static_cast<off_t>(n->info.size); break;
+	case SEEK_END: base = static_cast<off_t>(found->info.size); break;
 	default: return fail(EINVAL);
 	}
 	if (base + offset < 0) {
@@ -284,16 +284,17 @@ int fstat(int fd, struct stat* buf)
 		return ::fstat(it->second.host, buf); // already copied up: the
 		                                      // overlay file
 	}
-	const auto n = cow::lookup(it->second.l);
-	if (!n) {
+	const auto found = cow::lookup(it->second.l);
+	if (!found) {
 		return fail(ENOENT);
 	}
-	if (n->where == cow::origin::overlay) {
-		return ::stat(n->host.c_str(), buf);
+	if (found->where == cow::origin::overlay) {
+		return ::stat(found->host.c_str(), buf);
 	}
-	rwz::detail::archive_io::fill_stat(n->info, buf); // still the archive's
-	                                                  // file: no copy
-	                                                  // needed to report it
+	rwz::detail::archive_io::fill_stat(found->info, buf); // still the
+	                                                      // archive's file:
+	                                                      // no copy needed
+	                                                      // to report it
 	return 0;
 }
 
@@ -323,7 +324,7 @@ int ftruncate(int fd, off_t length)
 	if (it == table().end()) {
 		return fail(EBADF);
 	}
-	if (!writable(it->second.flags)) {
+	if (!is_writable_flags(it->second.flags)) {
 		return fail(EINVAL); // ftruncate needs a descriptor open for
 		                     // writing
 	}
@@ -350,11 +351,11 @@ int stat(const route& r, struct stat* buf)
 {
 	assert(!r.overlay.empty()); // reached only through the overlay branch
 	                            // of the POSIX dispatch
-	const auto n = cow::lookup(cow::layer_of(r));
-	if (!n) {
+	const auto found = cow::lookup(cow::layer_of(r));
+	if (!found) {
 		return fail(ENOENT);
 	}
-	aio::fill_stat(n->info, buf);
+	aio::fill_stat(found->info, buf);
 	return 0;
 }
 
@@ -406,13 +407,13 @@ int truncate(const route& r, off_t length)
 
 DIR* opendir(const route& r)
 {
-	const auto l = cow::layer_of(r);
-	const auto n = cow::lookup(l);
-	if (!n) {
+	const auto l     = cow::layer_of(r);
+	const auto found = cow::lookup(l);
+	if (!found) {
 		errno = ENOENT;
 		return nullptr;
 	}
-	if (n->info.type != rwz::archive::kind::directory) {
+	if (found->info.type != rwz::archive::kind::directory) {
 		errno = ENOTDIR;
 		return nullptr;
 	}
@@ -421,7 +422,7 @@ DIR* opendir(const route& r)
 		errno = ENOTDIR;
 		return nullptr;
 	}
-	return aio::register_listing(n->info.inode, *kids);
+	return aio::register_listing(found->info.inode, *kids);
 }
 
 char* realpath(const route& r, char* resolved)

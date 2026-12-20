@@ -34,7 +34,7 @@ std::optional<route> archive_route(const path& p)
 	return mounts::find(p);
 }
 
-bool routed(const path& p)
+bool is_routed(const path& p)
 {
 	return archive_route(p).has_value();
 }
@@ -79,11 +79,11 @@ stdfs::file_type file_type_of(rwz::archive::kind k)
 // hidden).
 std::optional<rwz::archive::entry> entry_of(const route& r)
 {
-	const auto n = cow::lookup(cow::layer_of(r));
-	if (!n) {
+	const auto found = cow::lookup(cow::layer_of(r));
+	if (!found) {
 		return std::nullopt;
 	}
-	return n->info;
+	return found->info;
 }
 
 bool has_overlay(const route& r)
@@ -94,12 +94,12 @@ bool has_overlay(const route& r)
 // Removes a merged tree; returns the number of entries removed, or an error.
 rwz::expected<std::uintmax_t, std::error_code> remove_tree(const cow::layer& l)
 {
-	const auto n = cow::lookup(l);
-	if (!n) {
+	const auto found = cow::lookup(l);
+	if (!found) {
 		return std::uintmax_t{0};
 	}
-	std::uintmax_t count = 0;
-	if (n->info.type == rwz::archive::kind::directory) {
+	std::uintmax_t num_removed = 0;
+	if (found->info.type == rwz::archive::kind::directory) {
 		if (const auto kids = cow::list(l)) {
 			for (const auto& c : *kids) {
 				cow::layer child = l;
@@ -109,7 +109,7 @@ rwz::expected<std::uintmax_t, std::error_code> remove_tree(const cow::layer& l)
 				if (!sub) {
 					return rwz::unexpected(sub.error());
 				}
-				count += *sub;
+				num_removed += *sub;
 			}
 		}
 		if (auto err = cow::remove_dir(l)) {
@@ -120,7 +120,7 @@ rwz::expected<std::uintmax_t, std::error_code> remove_tree(const cow::layer& l)
 			return rwz::unexpected(err);
 		}
 	}
-	return count + 1;
+	return num_removed + 1;
 }
 
 } // namespace
@@ -180,7 +180,7 @@ void copy(const path& from, const path& to, stdfs::copy_options options,
 		refuse_write(*d, ec);
 		return;
 	}
-	if (routed(src)) {
+	if (is_routed(src)) {
 		unsupported(ec);
 		return;
 	}
@@ -218,8 +218,8 @@ static bool create_directories_untraced(const path& in, std::error_code& ec)
 	for (const auto& rel : levels) {
 		cow::layer l = cow::layer_of(*r);
 		l.rel        = rel;
-		if (const auto n = cow::lookup(l)) {
-			if (n->info.type != rwz::archive::kind::directory) {
+		if (const auto found = cow::lookup(l)) {
+			if (found->info.type != rwz::archive::kind::directory) {
 				ec = std::make_error_code(std::errc::not_a_directory);
 				return false;
 			}
@@ -293,7 +293,7 @@ path absolute(const path& in, std::error_code& ec)
 {
 	ec.clear();
 	const auto p = resolve_lexical(in);
-	if (routed(p)) {
+	if (is_routed(p)) {
 		return p;
 	}
 	return stdfs::absolute(p, ec);
@@ -490,12 +490,12 @@ path read_symlink(const path& in, std::error_code& ec)
 			unsupported(ec);
 			return {};
 		}
-		const auto n = cow::lookup(cow::layer_of(*r));
-		if (!n) {
+		const auto found = cow::lookup(cow::layer_of(*r));
+		if (!found) {
 			no_such_file(ec);
 			return {};
 		}
-		if (n->info.type != rwz::archive::kind::symlink) {
+		if (found->info.type != rwz::archive::kind::symlink) {
 			ec = std::make_error_code(std::errc::invalid_argument);
 			return {};
 		}
@@ -543,7 +543,7 @@ stdfs::space_info space(const path& in, std::error_code& ec)
 	if (ec) {
 		return {};
 	}
-	if (routed(p)) {
+	if (is_routed(p)) {
 		unsupported(ec);
 		return {};
 	}
@@ -560,7 +560,7 @@ path proximate(const path& in, const path& base, std::error_code& ec)
 	if (ec) {
 		return {};
 	}
-	if (routed(p) || routed(b)) {
+	if (is_routed(p) || is_routed(b)) {
 		unsupported(ec);
 		return {};
 	}
@@ -578,13 +578,13 @@ stdfs::file_time_type last_write_time(const path& in, std::error_code& ec)
 			unsupported(ec);
 			return {};
 		}
-		const auto n = cow::lookup(cow::layer_of(*r));
-		if (!n) {
+		const auto found = cow::lookup(cow::layer_of(*r));
+		if (!found) {
 			no_such_file(ec);
 			return {};
 		}
 		ec.clear();
-		return from_unix_seconds(n->info.mtime);
+		return from_unix_seconds(found->info.mtime);
 	}
 	return stdfs::last_write_time(p, ec);
 }
@@ -670,13 +670,13 @@ static bool remove_untraced(const path& in, std::error_code& ec)
 		assert(has_overlay(*r)); // the guard above refuses without an
 		                         // overlay: writes reach the layer only
 		                         // with one
-		const auto n = cow::lookup(cow::layer_of(*r));
-		if (!n) {
+		const auto found = cow::lookup(cow::layer_of(*r));
+		if (!found) {
 			ec.clear();
 			return false;
 		} // like std::filesystem::remove: absent is not an error
 		set_ec(ec,
-		       n->info.type == rwz::archive::kind::directory
+		       found->info.type == rwz::archive::kind::directory
 		               ? cow::remove_dir(cow::layer_of(*r))
 		               : cow::remove_file(cow::layer_of(*r)));
 		return !ec;
@@ -740,7 +740,7 @@ namespace rwz::fs {
 
 namespace {
 
-bool in_archive_view(const path& p)
+bool is_in_archive_view(const path& p)
 {
 	return mounts::find(resolve_lexical(p)).has_value();
 }
@@ -754,7 +754,7 @@ bool in_archive_view(const path& p)
 
 bool exists(const path& p)
 {
-	if (!in_archive_view(p)) {
+	if (!is_in_archive_view(p)) {
 		return stdfs::exists(p);
 	}
 	std::error_code ec = {};
@@ -767,7 +767,7 @@ bool exists(const path& p)
 
 bool create_directories(const path& p)
 {
-	if (!in_archive_view(p)) {
+	if (!is_in_archive_view(p)) {
 		return stdfs::create_directories(p);
 	}
 	std::error_code ec = {};
@@ -780,7 +780,7 @@ bool create_directories(const path& p)
 
 bool is_regular_file(const path& p)
 {
-	if (!in_archive_view(p)) {
+	if (!is_in_archive_view(p)) {
 		return stdfs::is_regular_file(p);
 	}
 	std::error_code ec = {};
@@ -793,7 +793,7 @@ bool is_regular_file(const path& p)
 
 bool is_symlink(const path& p)
 {
-	if (!in_archive_view(p)) {
+	if (!is_in_archive_view(p)) {
 		return stdfs::is_symlink(p);
 	}
 	std::error_code ec = {};
@@ -806,7 +806,7 @@ bool is_symlink(const path& p)
 
 bool equivalent(const path& a, const path& b)
 {
-	if (!in_archive_view(a) && !in_archive_view(b)) {
+	if (!is_in_archive_view(a) && !is_in_archive_view(b)) {
 		return stdfs::equivalent(a, b);
 	}
 	std::error_code ec = {};
@@ -819,7 +819,7 @@ bool equivalent(const path& a, const path& b)
 
 path absolute(const path& p)
 {
-	if (!in_archive_view(p)) {
+	if (!is_in_archive_view(p)) {
 		return stdfs::absolute(p);
 	}
 	std::error_code ec = {};
@@ -845,7 +845,7 @@ path current_path()
 
 void resize_file(const path& p, std::uintmax_t size)
 {
-	if (!in_archive_view(p)) {
+	if (!is_in_archive_view(p)) {
 		return stdfs::resize_file(p, size);
 	}
 	std::error_code ec = {};
@@ -865,7 +865,7 @@ path proximate(const path& p, std::error_code& ec)
 	if (ec) {
 		return {};
 	}
-	if (!in_archive_view(p) && !in_archive_view(base)) {
+	if (!is_in_archive_view(p) && !is_in_archive_view(base)) {
 		return stdfs::proximate(p, base, ec);
 	}
 	return resolve_lexical(p).lexically_proximate(resolve_lexical(base));

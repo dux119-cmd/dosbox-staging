@@ -36,7 +36,7 @@ endif()
 # What dwarfs needs. Optional libraries are used when present.
 find_package(PkgConfig REQUIRED)
 find_package(fmt 9.1 REQUIRED CONFIG)
-find_package(Boost REQUIRED CONFIG COMPONENTS chrono filesystem program_options OPTIONAL_COMPONENTS process)
+find_package(Boost REQUIRED CONFIG COMPONENTS chrono OPTIONAL_COMPONENTS process)
 find_package(Threads REQUIRED)
 pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
 pkg_check_modules(LIBCRYPTO REQUIRED IMPORTED_TARGET libcrypto)
@@ -52,7 +52,7 @@ target_include_directories(rwzfs PRIVATE "${DWARFS_PREFIX}/include")
 target_link_libraries(rwzfs PUBLIC
   ${DWARFS_LIBS}
   fmt::fmt
-  Boost::chrono Boost::filesystem Boost::program_options
+  Boost::chrono
   PkgConfig::FLAC
   Threads::Threads
   PkgConfig::ZSTD PkgConfig::LIBCRYPTO PkgConfig::XXHASH)

@@ -233,8 +233,8 @@ struct lazy_state {
 	                                                        // stream (fileno)
 	rwz::archive::entry info{};
 	cow::layer l{};
-	bool readable              = false;
-	bool writable              = false;
+	bool is_readable           = false;
+	bool is_writable           = false;
 	bool append                = false;
 	std::uint64_t offset       = 0;
 	std::uint64_t archive_size = 0;
@@ -356,7 +356,7 @@ std::optional<std::uint64_t> seek_lazy(lazy_state& st, long long offset, int whe
 long lazy_read_impl(lazy_state& st, char* buf, std::size_t n)
 {
 	assert(buf != nullptr || n == 0);
-	if (!st.readable) {
+	if (!st.is_readable) {
 		errno = EBADF;
 		return -1;
 	}
@@ -384,7 +384,7 @@ long lazy_read_impl(lazy_state& st, char* buf, std::size_t n)
 // -1 with errno.
 long lazy_write_impl(lazy_state& st, const char* buf, std::size_t n)
 {
-	if (!st.writable) {
+	if (!st.is_writable) {
 		errno = EBADF;
 		return -1;
 	}
@@ -481,8 +481,8 @@ std::FILE* open_lazy(std::shared_ptr<const rwz::archive::backend> backend,
 	st->backend      = std::move(backend);
 	st->info         = info;
 	st->l            = l;
-	st->readable     = mode_has(mode, 'r') || mode_has(mode, '+');
-	st->writable     = mode_has(mode, 'w') || mode_has(mode, 'a') ||
+	st->is_readable  = mode_has(mode, 'r') || mode_has(mode, '+');
+	st->is_writable  = mode_has(mode, 'w') || mode_has(mode, 'a') ||
 	                   mode_has(mode, '+');
 	st->append       = mode_has(mode, 'a');
 	st->archive_size = info.size;
@@ -496,14 +496,14 @@ std::FILE* open_lazy(std::shared_ptr<const rwz::archive::backend> backend,
 	std::FILE* f = fopencookie(st, mode, fns);
 #else
 	std::FILE* f = funopen(st,
-	                       st->readable ? funopen_read : nullptr,
-	                       st->writable ? funopen_write : nullptr,
+	                       st->is_readable ? funopen_read : nullptr,
+	                       st->is_writable ? funopen_write : nullptr,
 	                       funopen_seek,
 	                       funopen_close);
 #endif
 	if (f == nullptr) {
 		delete st;
-	} else if (!st->writable) {
+	} else if (!st->is_writable) {
 		register_archive_stream(f, st); // only a read-only stream can
 		                                // be reopened as an archive
 		                                // descriptor

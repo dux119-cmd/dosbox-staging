@@ -61,9 +61,9 @@ stdfs::path opaque_of(const layer& l, std::string_view rel)
 	return area_path(l, "opaque", rel);
 }
 
-// Markers are regular files. A directory under the marker tree only holds child
-// markers.
-bool marker(const stdfs::path& p)
+// Markers are regular files. A directory under the is_marker tree only holds
+// child markers.
+bool is_marker(const stdfs::path& p)
 {
 	std::error_code ec;
 	return stdfs::is_regular_file(p, ec);
@@ -92,24 +92,24 @@ std::optional<rwz::archive::entry> info_of_host(const stdfs::path& p)
 	return host_meta::entry_of(p);
 }
 
-// Archive entries under `rel` are visible unless a deletion or opaque marker
+// Archive entries under `rel` are visible unless a deletion or opaque is_marker
 // hides them.
-bool archive_visible(const layer& l)
+bool is_archive_visible(const layer& l)
 {
-	if (marker(whiteout_of(l, l.rel))) {
+	if (is_marker(whiteout_of(l, l.rel))) {
 		return false;
 	}
 	for (const auto& a : ancestors(l.rel)) {
-		if (marker(whiteout_of(l, a)) || marker(opaque_of(l, a))) {
+		if (is_marker(whiteout_of(l, a)) || is_marker(opaque_of(l, a))) {
 			return false;
 		}
 	}
 	return true;
 }
 
-bool archive_has(const layer& l)
+bool has_archive_entry(const layer& l)
 {
-	return archive_visible(l) && l.backend &&
+	return is_archive_visible(l) && l.backend &&
 	       l.backend->lookup(l.rel).has_value();
 }
 
@@ -206,7 +206,7 @@ std::optional<node> lookup(const layer& l)
 	if (auto info = info_of_host(data_of(l, l.rel))) {
 		return node{*info, data_of(l, l.rel), origin::overlay};
 	}
-	if (!archive_visible(l) || !l.backend) {
+	if (!is_archive_visible(l) || !l.backend) {
 		return std::nullopt;
 	}
 	if (auto e = l.backend->lookup(l.rel)) {
@@ -225,7 +225,7 @@ std::optional<std::vector<rwz::archive::child>> list(const layer& l)
 	std::map<std::string, rwz::archive::child> merged;
 	// Archive children, unless the directory was recreated over them
 	// (opaque) or is hidden.
-	if (l.backend && archive_visible(l) && !marker(opaque_of(l, l.rel))) {
+	if (l.backend && is_archive_visible(l) && !is_marker(opaque_of(l, l.rel))) {
 		const auto e = l.backend->lookup(l.rel);
 		if (e && e->type == rwz::archive::kind::directory) {
 			if (auto kids = l.backend->list(l.rel)) {
@@ -234,7 +234,7 @@ std::optional<std::vector<rwz::archive::child>> list(const layer& l)
 					                             ? c.name
 					                             : l.rel + "/" +
 					                                       c.name;
-					if (marker(whiteout_of(l, child_rel))) {
+					if (is_marker(whiteout_of(l, child_rel))) {
 						continue;
 					}
 					std::string name = c.name;
@@ -278,7 +278,7 @@ std::error_code create_dir(const layer& l)
 		return err;
 	}
 
-	const bool had_whiteout = marker(whiteout_of(l, l.rel));
+	const bool had_whiteout = is_marker(whiteout_of(l, l.rel));
 	remove_marker(whiteout_of(l, l.rel));
 	std::error_code ec;
 	stdfs::create_directory(data_of(l, l.rel), ec);
@@ -298,22 +298,22 @@ std::error_code remove_file(const layer& l)
 	if (!has_overlay(l)) {
 		return ec_of(std::errc::read_only_file_system);
 	}
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return ec_of(std::errc::no_such_file_or_directory);
 	}
-	if (n->info.type == rwz::archive::kind::directory) {
+	if (found->info.type == rwz::archive::kind::directory) {
 		return ec_of(std::errc::is_a_directory);
 	}
 
 	std::error_code ec;
-	if (n->where == origin::overlay) {
+	if (found->where == origin::overlay) {
 		stdfs::remove(data_of(l, l.rel), ec);
 	}
 	if (ec) {
 		return ec;
 	}
-	if (archive_has(l)) {
+	if (has_archive_entry(l)) {
 		return make_marker(whiteout_of(l, l.rel));
 	}
 	return {};
@@ -324,11 +324,11 @@ std::error_code remove_dir(const layer& l)
 	if (!has_overlay(l)) {
 		return ec_of(std::errc::read_only_file_system);
 	}
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return ec_of(std::errc::no_such_file_or_directory);
 	}
-	if (n->info.type != rwz::archive::kind::directory) {
+	if (found->info.type != rwz::archive::kind::directory) {
 		return ec_of(std::errc::not_a_directory);
 	}
 	if (auto kids = list(l); kids && !kids->empty()) {
@@ -336,17 +336,17 @@ std::error_code remove_dir(const layer& l)
 	}
 
 	std::error_code ec;
-	if (n->where == origin::overlay) {
+	if (found->where == origin::overlay) {
 		stdfs::remove(data_of(l, l.rel), ec);
 	}
 	if (ec) {
 		return ec;
 	}
 	// Markers below a removed directory are no longer needed, and would
-	// block its own marker.
+	// block its own is_marker.
 	stdfs::remove_all(whiteout_of(l, l.rel), ec);
 	stdfs::remove_all(opaque_of(l, l.rel), ec);
-	if (archive_has(l)) {
+	if (has_archive_entry(l)) {
 		return make_marker(whiteout_of(l, l.rel));
 	}
 	return {};
@@ -357,18 +357,18 @@ std::error_code truncate(const layer& l, std::uintmax_t length)
 	if (!has_overlay(l)) {
 		return ec_of(std::errc::read_only_file_system);
 	}
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return ec_of(std::errc::no_such_file_or_directory);
 	}
-	if (n->info.type == rwz::archive::kind::directory) {
+	if (found->info.type == rwz::archive::kind::directory) {
 		return ec_of(std::errc::is_a_directory);
 	}
-	if (n->where == origin::archive) {
+	if (found->where == origin::archive) {
 		if (auto err = make_parent_dirs(l)) {
 			return err;
 		}
-		if (auto err = copy_up(l, n->info)) {
+		if (auto err = copy_up(l, found->info)) {
 			return err;
 		}
 	}
@@ -402,7 +402,7 @@ static std::error_code rename_entry(const layer& from, const layer& to, const no
 	if (ec) {
 		return ec;
 	}
-	if (archive_has(from)) {
+	if (has_archive_entry(from)) {
 		return make_marker(whiteout_of(from, from.rel));
 	}
 	return {};
@@ -495,17 +495,17 @@ rwz::expected<stdfs::path, std::error_code> prepare_write(const layer& l,
 	if (!has_overlay(l)) {
 		return rwz::unexpected(ec_of(std::errc::read_only_file_system));
 	}
-	const auto n = lookup(l);
-	if (n && exclusive && create) {
+	const auto found = lookup(l);
+	if (found && exclusive && create) {
 		return rwz::unexpected(ec_of(std::errc::file_exists));
 	}
-	if (n && n->info.type == rwz::archive::kind::directory) {
+	if (found && found->info.type == rwz::archive::kind::directory) {
 		return rwz::unexpected(ec_of(std::errc::is_a_directory));
 	}
-	if (!n && !create) {
+	if (!found && !create) {
 		return rwz::unexpected(ec_of(std::errc::no_such_file_or_directory));
 	}
-	if (!n) {
+	if (!found) {
 		if (auto err = check_parent(l)) {
 			return rwz::unexpected(err);
 		}
@@ -518,7 +518,7 @@ rwz::expected<stdfs::path, std::error_code> prepare_write(const layer& l,
 		}
 		return data_of(l, l.rel);
 	}
-	if (n->where == origin::archive) {
+	if (found->where == origin::archive) {
 		if (auto err = make_parent_dirs(l)) {
 			return rwz::unexpected(err);
 		}
@@ -526,7 +526,7 @@ rwz::expected<stdfs::path, std::error_code> prepare_write(const layer& l,
 			if (auto err = make_marker(data_of(l, l.rel))) {
 				return rwz::unexpected(err);
 			}
-		} else if (auto err = copy_up(l, n->info)) {
+		} else if (auto err = copy_up(l, found->info)) {
 			return rwz::unexpected(err);
 		}
 	}
@@ -538,18 +538,18 @@ rwz::expected<stdfs::path, std::error_code> materialize(const layer& l)
 	if (!has_overlay(l)) {
 		return rwz::unexpected(ec_of(std::errc::read_only_file_system));
 	}
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return rwz::unexpected(ec_of(std::errc::no_such_file_or_directory));
 	}
-	if (n->info.type == rwz::archive::kind::directory) {
+	if (found->info.type == rwz::archive::kind::directory) {
 		return rwz::unexpected(ec_of(std::errc::is_a_directory));
 	}
-	if (n->where == origin::archive) {
+	if (found->where == origin::archive) {
 		if (auto err = make_parent_dirs(l)) {
 			return rwz::unexpected(err);
 		}
-		if (auto err = copy_up(l, n->info)) {
+		if (auto err = copy_up(l, found->info)) {
 			return rwz::unexpected(err);
 		}
 	}
@@ -564,11 +564,11 @@ static std::error_code change_file_metadata(
 	if (!has_overlay(l)) {
 		return ec_of(std::errc::read_only_file_system);
 	}
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return ec_of(std::errc::no_such_file_or_directory);
 	}
-	if (n->info.type != rwz::archive::kind::file) {
+	if (found->info.type != rwz::archive::kind::file) {
 		return ec_of(std::errc::operation_not_permitted);
 	}
 	const auto host = materialize(l);
@@ -583,15 +583,15 @@ static std::error_code change_file_metadata(
 // through the merged view.
 static std::error_code materialize_tree(const layer& l)
 {
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return ec_of(std::errc::no_such_file_or_directory);
 	}
-	if (n->info.type == rwz::archive::kind::file) {
+	if (found->info.type == rwz::archive::kind::file) {
 		const auto path = materialize(l);
 		return path ? std::error_code{} : path.error();
 	}
-	if (n->info.type != rwz::archive::kind::directory) {
+	if (found->info.type != rwz::archive::kind::directory) {
 		return {};
 	}
 	std::error_code ec;
@@ -613,18 +613,19 @@ static std::error_code materialize_tree(const layer& l)
 	return {};
 }
 
-// Permissions apply to files and directories. A directory copies its whole visible
-// tree first, because the mode is stored on the overlay copy of the directory.
+// Permissions apply to files and directories. A directory copies its whole
+// visible tree first, because the mode is stored on the overlay copy of the
+// directory.
 std::error_code set_mode(const layer& l, std::uint32_t mode_bits)
 {
 	if (!has_overlay(l)) {
 		return ec_of(std::errc::read_only_file_system);
 	}
-	const auto n = lookup(l);
-	if (!n) {
+	const auto found = lookup(l);
+	if (!found) {
 		return ec_of(std::errc::no_such_file_or_directory);
 	}
-	if (n->info.type == rwz::archive::kind::directory) {
+	if (found->info.type == rwz::archive::kind::directory) {
 		if (auto err = materialize_tree(l)) {
 			return err;
 		}

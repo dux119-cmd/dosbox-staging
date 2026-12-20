@@ -37,9 +37,4 @@ MountError mount_archive(const stdfs::path& archive, const stdfs::path&,
 	return no_archive_support(archive);
 }
 
-bool unmount_archive(const stdfs::path& mountpoint)
-{
-	return rwz::fs::mounts::remove(mountpoint).has_value();
-}
-
 } // namespace rwz

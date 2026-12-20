@@ -66,7 +66,7 @@ auto traced(const char* name, Call&& f, const char* fmt, Args... args)
 	                                                        // const bool:
 	                                                        // compare
 	                                                        // without it
-	bool ok = false;
+	bool ok           = false;
 	if constexpr (std::is_same_v<result_type, bool>) {
 		ok = result;
 	} else if constexpr (std::is_pointer_v<result_type>) {
@@ -74,10 +74,12 @@ auto traced(const char* name, Call&& f, const char* fmt, Args... args)
 	} else {
 		ok = result != 0 && result != static_cast<result_type>(-1);
 	}
-	const int error = ok ? 0 : static_cast<int>(GetLastError()); // read before
+	const int error = ok ? 0 : static_cast<int>(GetLastError()); // read
+	                                                             // before
 	                                                             // anything
 	                                                             // else can
-	                                                             // change it
+	                                                             // change
+	                                                             // it
 	std::array<char, 256> text{};
 	std::snprintf(text.data(), text.size(), fmt, args...);
 	::rwz::trace::emit(name, text.data(), ok ? 1 : 0, error);
@@ -184,7 +186,7 @@ route_kind classify(const wchar_t* name, std::optional<rwz::fs::mounts::route>& 
 	return route_kind::archive;
 }
 
-bool wants_write(std::uint32_t access)
+bool is_write_access(std::uint32_t access)
 {
 	return (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
 }
@@ -221,7 +223,8 @@ static void* create_file_untraced(const wchar_t* name, std::uint32_t access,
 	// requires), read-only.
 	const auto existing = cow::lookup(l);
 	if (existing && existing->info.type == rwz::archive::kind::directory) {
-		if ((flags & FILE_FLAG_BACKUP_SEMANTICS) == 0 || wants_write(access)) {
+		if ((flags & FILE_FLAG_BACKUP_SEMANTICS) == 0 ||
+		    is_write_access(access)) {
 			SetLastError(ERROR_ACCESS_DENIED);
 			return INVALID_HANDLE_VALUE;
 		}
@@ -243,7 +246,7 @@ static void* create_file_untraced(const wchar_t* name, std::uint32_t access,
 		return to_handle(id);
 	}
 
-	if (wants_write(access)) {
+	if (is_write_access(access)) {
 		if (r->overlay.empty()) {
 			SetLastError(ERROR_WRITE_PROTECT);
 			return INVALID_HANDLE_VALUE;
@@ -1073,7 +1076,8 @@ static std::uint32_t get_temp_file_name_untraced(const wchar_t* dir,
                                                  const wchar_t* prefix,
                                                  std::uint32_t unique, wchar_t* out)
 {
-	assert(dir != nullptr && prefix != nullptr && out != nullptr); // out holds
+	assert(dir != nullptr && prefix != nullptr && out != nullptr); // out
+	                                                               // holds
 	                                                               // MAX_PATH
 	                                                               // characters
 	std::optional<rwz::fs::mounts::route> r;
@@ -1104,8 +1108,9 @@ static std::uint32_t get_temp_file_name_untraced(const wchar_t* dir,
 		                                      FILE_ATTRIBUTE_NORMAL,
 		                                      nullptr);
 		if (handle != INVALID_HANDLE_VALUE) {
-			(void)close_handle(handle); // just created: a failed close
-			                            // leaves nothing to undo
+			(void)close_handle(handle); // just created: a failed
+			                            // close leaves nothing to
+			                            // undo
 			copy_wide(out, MAX_PATH, name.c_str());
 			return number;
 		}
