@@ -53,18 +53,25 @@ struct CommandLineArguments {
 
 	// rwzfs archives (archive/archive_cli.h)
 	std::string archive_revise                                         = {};
-	std::string archive_revise_date                                    = {};
-	std::string archive_revise_time                                    = {};
-	std::string archive_revise_zone                                    = {};
 	std::string archive_clear_changes                                  = {};
 	std::string archive_create                                         = {};
 	std::string archive_date                                           = {};
 	std::string archive_time                                           = {};
 	std::string archive_zone                                           = {};
+	std::string archive_list                                           = {};
+	bool archive_verbose                                               = false;
+	bool archive_sha256                                                = false;
+	bool archive_force                                                 = false;
 	std::string archive_check                                          = {};
 	std::optional<std::pair<std::string, std::string>> archive_extract = {};
 	std::string archive_mount                                          = {};
 	std::string archive_error                                          = {};
+	std::string archive_overlay_root                                   = {};
+	std::string archive_overlay_dir                                    = {};
+	bool archive_kiosk                                                 = false;
+	std::string archive_kiosk_root                                     = {};
+	std::string archive_label                                          = {};
+	std::string archive_uuid                                           = {};
 
 	std::optional<int> socket           = {};
 	std::optional<int> wait_pid         = {};

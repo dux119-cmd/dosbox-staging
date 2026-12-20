@@ -8,6 +8,7 @@
 #if defined(RWZFS_HAVE_DWARFS)
 #include "rwzfs/fs/directory.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 
 #include <dwarfs/block_compressor.h>
@@ -45,12 +46,14 @@
 namespace dwarfs::tool {
 int mkdwarfs_main(int argc, sys_char** argv, const iolayer& iol);
 } // namespace dwarfs::tool
+#include <dwarfs/superblock_editor.h>
 #include <dwarfs/writer/categorizer.h>
 #include <dwarfs/writer/category_parser.h>
 #include <dwarfs/writer/contextual_option.h>
-#include <dwarfs/writer/entry_factory.h>
 #include <dwarfs/writer/filesystem_writer.h>
 #include <dwarfs/writer/filesystem_writer_options.h>
+
+static_assert(rwz::kMaxLabelLength == dwarfs::superblock_editor::kMaxLabelLength);
 #include <dwarfs/writer/fragment_order_options.h>
 #include <dwarfs/writer/fragment_order_parser.h>
 #include <dwarfs/writer/inode_options.h>
@@ -75,8 +78,6 @@ int mkdwarfs_main(int argc, sys_char** argv, const iolayer& iol);
 #include <thread>
 #include <unordered_set>
 #include <vector>
-
-#include <boost/program_options.hpp>
 
 #if defined(_WIN32)
 #define NOMINMAX // min and max as functions, not the windows.h macros
@@ -242,6 +243,8 @@ public:
 		return kDefaultSegmentSize;
 	}
 	void release_until(dw::file_off_t, std::error_code&) const override {}
+	void advise(dw::io_advice, dw::file_range, std::error_code&) const override
+	{}
 
 private:
 	archive_view(std::shared_ptr<const rwz::archive::backend> be,
@@ -310,6 +313,8 @@ public:
 			(void)rwz::win32::find_close(find_);
 		}
 	}
+
+	using dwarfs::dir_reader::read;
 	bool read(std::filesystem::path& name) override
 	{
 		for (;;) {
@@ -455,31 +460,22 @@ public:
 		return target;
 	}
 
-	dw::file_view open_file(const std::filesystem::path& path) const override
+	dw::file_view open_file_opts(const std::filesystem::path& path,
+	                             const dw::open_file_options& opts) const override
 	{
 		const auto loc = locate(path);
 		if (!loc) {
-			return dw::os_access_generic::open_file(path);
+			return dw::os_access_generic::open_file_opts(path, opts);
 		}
 		if (loc->node.where == cow::origin::overlay) {
-			return dw::os_access_generic::open_file(loc->node.host);
+			return dw::os_access_generic::open_file_opts(loc->node.host,
+			                                             opts);
 		}
 		return dw::file_view(archive_view::create(
 		        loc->layer.backend,
 		        loc->node.info.inode,
 		        static_cast<dw::file_size_t>(loc->node.info.size),
 		        path));
-	}
-
-	dw::file_view open_file_with_options(const std::filesystem::path& path,
-	                                     const dw::open_file_options& opts) const override
-	{
-		const auto loc = locate(path);
-		if (!loc || loc->node.where == cow::origin::overlay) {
-			return dw::os_access_generic::open_file_with_options(
-			        loc ? loc->node.host : path, opts);
-		}
-		return open_file(path);
 	}
 
 	int access(const std::filesystem::path& path, int mode) const override
@@ -516,36 +512,72 @@ rwz::expected<void, create_error> fail(const std::filesystem::path& tmp,
 
 } // namespace
 
-// Writes the archive of the tree at `root`. Every path the writer sees goes
-// through view_os_access, which routes mounted paths to the merged view and
-// leaves all other paths to the host. True when a file under dir has a .wav
-// extension (any case). Stops at the first one. Works on the host and on a
-// mounted view (through the library's iterator).
-static bool contains_wav(const std::filesystem::path& dir)
+// A file extension (lowercase, with the dot) and the category it selects.
+struct category_rule {
+	std::string_view extension;
+	std::string_view category;
+};
+
+constexpr std::array kCategoryRules{
+        category_rule{".wav", "pcmaudio"},
+        category_rule{".cue",  "cdimage"},
+};
+
+using found_categories = std::array<bool, kCategoryRules.size()>;
+
+// Marks the category of a file whose extension (any case) has one.
+static void mark_category(const std::filesystem::path& file, found_categories& found)
 {
-	for (const auto& entry : fs::directory_iterator(dir)) {
-		std::error_code ec = {};
-		if (entry.is_directory(ec)) {
-			if (contains_wav(entry.path())) {
-				return true;
-			}
-		} else if (entry.is_regular_file(ec)) {
-			auto extension = entry.path().extension().string();
-			std::transform(extension.begin(),
-			               extension.end(),
-			               extension.begin(),
-			               [](unsigned char ch) {
-				               return static_cast<char>(
-				                       std::tolower(ch));
-			               });
-			if (extension == ".wav") {
-				return true;
-			}
+	auto extension = file.extension().string();
+	std::transform(extension.begin(),
+	               extension.end(),
+	               extension.begin(),
+	               [](unsigned char ch) {
+		               return static_cast<char>(std::tolower(ch));
+	               });
+	for (std::size_t i = 0; i < kCategoryRules.size(); ++i) {
+		if (kCategoryRules[i].extension == extension) {
+			found[i] = true;
 		}
 	}
-	return false;
 }
 
+// Walks dir (on the host or a mounted view, through the library's iterator),
+// stopping once every category is found.
+static void scan_categories(const std::filesystem::path& dir, found_categories& found)
+{
+	for (const auto& entry : fs::directory_iterator(dir)) {
+		if (std::all_of(found.begin(), found.end(), [](bool f) {
+			    return f;
+		    })) {
+			return;
+		}
+		std::error_code ec = {};
+		if (entry.is_directory(ec)) {
+			scan_categories(entry.path(), found);
+		} else if (entry.is_regular_file(ec)) {
+			mark_category(entry.path(), found);
+		}
+	}
+}
+
+// The categories of the files under dir, in the order of kCategoryRules.
+static std::vector<std::string_view> detect_categories(const std::filesystem::path& dir)
+{
+	found_categories found{};
+	scan_categories(dir, found);
+	std::vector<std::string_view> categories;
+	for (std::size_t i = 0; i < kCategoryRules.size(); ++i) {
+		if (found[i]) {
+			categories.push_back(kCategoryRules[i].category);
+		}
+	}
+	return categories;
+}
+
+// Writes the archive of the tree at `root`. Every path the writer sees goes
+// through view_os_access, which routes mounted paths to the merged view and
+// leaves all other paths to the host.
 static rwz::expected<void, create_error> write_archive(
         const std::filesystem::path& root, const std::filesystem::path& output,
         const create_options& options, std::ostream* log)
@@ -584,10 +616,10 @@ static rwz::expected<void, create_error> write_archive(
 		        [&options, &tmp, started](dw::writer::writer_progress&,
 			                          bool final) {
 			        // The writer's final call comes before the
-				// archive file is closed (its data may still be
-				// buffered), so it is not reported: the
-				// completion is reported after the rename,
-				// below.
+			        // archive file is closed (its data may still be
+			        // buffered), so it is not reported: the
+			        // completion is reported after the rename,
+			        // below.
 			        if (final || !options.on_progress) {
 				        return;
 			        }
@@ -612,23 +644,16 @@ static rwz::expected<void, create_error> write_archive(
 		// (its files are compressed with FLAC level 8). Any other
 		// directory gets no categorizers at all: one default category,
 		// and no category data.
-		const bool pcm = contains_wav(root);
+		const auto categories = detect_categories(root);
+		const bool pcm = std::find(categories.begin(),
+		                           categories.end(),
+		                           std::string_view{"pcmaudio"}) !=
+		                 categories.end();
 		auto catmgr = std::make_shared<dw::writer::categorizer_manager>(lgr, root);
 		std::unordered_set<std::string_view> accepted_categories;
 		if (pcm) {
 			dw::writer::categorizer_registry catreg;
-			boost::program_options::options_description cat_opts(
-			        "categorizers");
-			catreg.add_options(cat_opts);
-			boost::program_options::variables_map no_options;
-			boost::program_options::store(
-			        boost::program_options::command_line_parser(
-			                std::vector<std::string>{})
-			                .options(cat_opts)
-			                .run(),
-			        no_options);
-			boost::program_options::notify(no_options);
-			auto categorizer = catreg.create(lgr, "pcmaudio", no_options, fa);
+			auto categorizer = catreg.create(lgr, "pcmaudio", fa);
 			for (auto cat : categorizer->categories()) {
 				accepted_categories.insert(cat);
 			}
@@ -650,7 +675,7 @@ static rwz::expected<void, create_error> write_archive(
 			        "--order",
 			        sopts.inode.fragment_order,
 			        cp,
-			        dw::writer::fragment_order_parser(fa));
+			        dw::writer::fragment_order_parser(lgr, fa));
 			cop.parse("nilsimsa");
 			if (pcm) {
 				cop.parse("pcmaudio/waveform::revpath");
@@ -677,6 +702,8 @@ static rwz::expected<void, create_error> write_archive(
 
 		dw::thread_pool compress_pool(lgr, access, "compress", workers);
 		dw::writer::filesystem_writer_options fswopts;
+		fswopts.fs_label = options.fs_label;
+		fswopts.uuid     = options.uuid.value_or(rwz::kNilUuid);
 		fswopts.worst_case_block_size = UINT64_C(1) << cfg.block_size_bits;
 		dw::writer::filesystem_writer fsw(os, lgr, compress_pool, prog, fswopts);
 
@@ -722,7 +749,6 @@ static rwz::expected<void, create_error> write_archive(
 		        pcm ? catmgr
 			    : std::shared_ptr<dw::writer::categorizer_manager>{};
 		dw::writer::segmenter_factory sf(lgr, prog, scan_catmgr, cfg);
-		dw::writer::entry_factory ef;
 		dw::thread_pool scanner_pool(lgr, access, "scanner", workers);
 		sopts.enable_history        = false; // --no-history
 		sopts.inode.categorizer_mgr = scan_catmgr;
@@ -730,7 +756,11 @@ static rwz::expected<void, create_error> write_archive(
 		// --pack-metadata=auto): packed names and packed symlinks,
 		// mtime_only (keep_all_times off) and inodes_have_nlink (the
 		// hardlink table is kept).
-		sopts.metadata.timestamp = options.timestamp;
+		if (options.timestamp) {
+			sopts.metadata.timestamp = dw::parsed_timestamp{
+			        std::chrono::seconds{static_cast<std::int64_t>(
+			                *options.timestamp)}};
+		}
 		// The creation timestamp is left out, as mkdwarfs
 		// --no-create-timestamp: the same input gives the same image.
 		// (Together with --no-history, this is the reproducible setup
@@ -745,8 +775,11 @@ static rwz::expected<void, create_error> write_archive(
 		sopts.metadata.pack_shared_files_table = false;
 		sopts.metadata.keep_all_times          = false;
 		sopts.metadata.no_hardlink_table       = false;
-		dw::writer::scanner scanner(lgr, scanner_pool, sf, ef, access, sopts);
-		scanner.scan(fsw, root, prog);
+		dw::writer::scanner scanner(lgr, scanner_pool, sf, access, sopts);
+		dw::writer::scan_request request;
+		request.sources.push_back(dw::writer::scan_source{root});
+		request.fa = fa;
+		scanner.scan(fsw, request, prog);
 	} catch (const std::exception& e) {
 		if (log != nullptr) {
 			*log << "create_archive_from_view: " << e.what() << "\n";
@@ -811,9 +844,23 @@ sys_string sys_path(const std::filesystem::path& path)
 	return path.native();
 }
 
+// "pcmaudio,cdimage": the value of the --category option.
+static std::string join_categories(const std::vector<std::string_view>& categories)
+{
+	std::string joined;
+	for (const auto category : categories) {
+		if (!joined.empty()) {
+			joined += ',';
+		}
+		joined += category;
+	}
+	return joined;
+}
+
 std::vector<sys_string> arguments(const std::filesystem::path& root,
                                   const std::filesystem::path& output,
-                                  const create_options& options, bool categorize)
+                                  const create_options& options,
+                                  const std::vector<std::string_view>& categories)
 {
 	std::vector<sys_string> args{
 	        sys_text("mkdwarfs"),
@@ -828,10 +875,11 @@ std::vector<sys_string> arguments(const std::filesystem::path& root,
 	        sys_text("-w" + std::to_string(options.window_step)),
 	        sys_text("--compression=" + options.compression),
 	        sys_text("--no-history"),
+	        sys_text("--log-level=warn"),
 	        sys_text("--no-create-timestamp"),
 	        sys_text("--bloom-filter-size=10"),
 	        sys_text("--pack-metadata=all"),
-	        sys_text("--file-hash=xxh3-64"),
+	        sys_text("--no-backwards-compat"),
 	        sys_text("--set-owner=0"),
 	        sys_text("--set-group=0"),
 	        sys_text("--no-hardlink-table"),
@@ -840,12 +888,19 @@ std::vector<sys_string> arguments(const std::filesystem::path& root,
 	        sys_text("--progress=simple"), // plain lines: no redrawn bars,
 		                               // so no cursor movement in a log
 	};
-	if (categorize) {
-		args.push_back(sys_text("--categorize"));
+	if (!categories.empty()) {
+		args.push_back(
+		        sys_text("--categorize=" + join_categories(categories)));
 	}
 	if (options.timestamp) {
 		args.push_back(sys_text("--set-time=" +
 		                        std::to_string(*options.timestamp)));
+	}
+	// The label and the UUID. A UUID that is not given is nil, as mkdwarfs
+	// --uuid=nil. The label is left out when empty.
+	args.push_back(sys_text("--uuid=" + options.uuid.value_or(rwz::kNilUuid)));
+	if (!options.fs_label.empty()) {
+		args.push_back(sys_text("--label=" + options.fs_label));
 	}
 	return args;
 }
@@ -854,10 +909,13 @@ std::vector<sys_string> arguments(const std::filesystem::path& root,
 // colours, cursor movement and line rewriting would only garble it. Lines are
 // separated by newlines; the width is fixed.
 class plain_terminal final : public dwarfs::terminal {
+	static constexpr size_t kPlainWidth = 80;
+	static constexpr size_t kPlainRows  = 24;
+
 public:
-	size_t width() const override
+	dwarfs::terminal_dimensions dimensions() const override
 	{
-		return 80;
+		return {kPlainWidth, kPlainRows};
 	}
 	bool is_tty(std::ostream&) const override
 	{
@@ -897,7 +955,8 @@ public:
 
 rwz::expected<void, create_error> run(const std::filesystem::path& root,
                                       const std::filesystem::path& output,
-                                      const create_options& options, bool categorize)
+                                      const create_options& options,
+                                      const std::vector<std::string_view>& categories)
 {
 	// mkdwarfs's messages and progress go to the caller's log, or to
 	// standard error when there is none. The caller's stream is flushed,
@@ -910,7 +969,7 @@ rwz::expected<void, create_error> run(const std::filesystem::path& root,
 	std::ostream messages(sink.rdbuf());
 	const auto started = std::chrono::steady_clock::now();
 
-	auto args = arguments(root, output, options, categorize);
+	auto args = arguments(root, output, options, categories);
 	std::vector<dwarfs::tool::sys_char*> argv;
 	argv.reserve(args.size());
 	for (auto& arg : args) {
@@ -964,7 +1023,7 @@ rwz::expected<void, create_error> create_archive(const std::filesystem::path& so
 	if (!std::filesystem::is_directory(source_dir, ec)) {
 		return rwz::unexpected(create_error::source_missing);
 	}
-	return mkdwarfs_cli::run(source_dir, output, options, contains_wav(source_dir));
+	return mkdwarfs_cli::run(source_dir, output, options, detect_categories(source_dir));
 }
 
 } // namespace rwz

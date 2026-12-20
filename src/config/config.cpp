@@ -611,19 +611,26 @@ void Config::ParseArguments()
 // Optional, in order, after --create-archive or --revise-archive <path>: a
 // date; a time only after a date; a zone only after a time. Taken from the bare
 // arguments that follow, so they are never passed on to DOSBox.
-static void TakeArchiveTime(CommandLine& cmdline, std::string& date,
-                            std::string& time, std::string& zone)
+// --date YYYY-MM-DD [HH:MM:SS] [+-TZ]: the date is required. The time and the
+// zone are optional, and are taken only after it.
+static void TakeDateFlag(CommandLine& cmdline, CommandLineArguments& args)
 {
-	const auto take = [&](const std::function<bool(const std::string&)>& matches) {
-		return cmdline.FindRemoveFirstBareArgument(matches).value_or(
-		        std::string{});
-	};
-	date = take(archive_cli::is_archive_date);
-	if (!date.empty()) {
-		time = take(archive_cli::is_archive_time);
+	const auto flag = cmdline.FindRemoveOptionalArgument("date");
+	if (!flag) {
+		return;
 	}
-	if (!time.empty()) {
-		zone = take(archive_cli::is_archive_zone);
+	if (flag->size() != 1 || !archive_cli::is_archive_date(flag->front())) {
+		args.archive_error = "--date needs a date: --date YYYY-MM-DD [HH:MM:SS] [+-TZ]";
+		return;
+	}
+	args.archive_date = flag->front();
+
+	const auto take = [&](const std::function<bool(const std::string&)>& matches) {
+		return cmdline.FindRemoveFirstBareArgument(matches).value_or(std::string{});
+	};
+	args.archive_time = take(archive_cli::is_archive_time);
+	if (!args.archive_time.empty()) {
+		args.archive_zone = take(archive_cli::is_archive_zone);
 	}
 }
 
@@ -631,23 +638,25 @@ void Config::ParseArchiveArguments()
 {
 	auto& args = arguments;
 	args.archive_revise = cmdline->FindRemoveStringArgument("revise-archive");
-	if (!args.archive_revise.empty()) {
-		TakeArchiveTime(*cmdline,
-		                args.archive_revise_date,
-		                args.archive_revise_time,
-		                args.archive_revise_zone);
-	}
 	args.archive_clear_changes = cmdline->FindRemoveStringArgument(
 	        "clear-archive-changes");
 	args.archive_create = cmdline->FindRemoveStringArgument("create-archive");
-	if (!args.archive_create.empty()) {
-		TakeArchiveTime(*cmdline,
-		                args.archive_date,
-		                args.archive_time,
-		                args.archive_zone);
-	}
 	args.archive_check = cmdline->FindRemoveStringArgument("check-archive");
 	args.archive_extract = cmdline->FindRemoveStringPair("extract-archive");
+	args.archive_overlay_root = cmdline->FindRemoveStringArgument("archive-overlay-root");
+	args.archive_overlay_dir  = cmdline->FindRemoveStringArgument("archive-overlay-dir");
+	const auto kiosk_values    = cmdline->FindRemoveOptionalArgument("archive-kiosk");
+	args.archive_kiosk        = kiosk_values.has_value();
+	if (kiosk_values && !kiosk_values->empty()) {
+		args.archive_kiosk_root = kiosk_values->front();
+	}
+	args.archive_label = cmdline->FindRemoveStringArgument("label");
+	args.archive_uuid  = cmdline->FindRemoveStringArgument("uuid");
+	TakeDateFlag(*cmdline, args);
+	args.archive_list    = cmdline->FindRemoveStringArgument("list-archive");
+	args.archive_verbose = cmdline->FindRemoveBoolArgument("verbose");
+	args.archive_sha256  = cmdline->FindRemoveBoolArgument("sha256");
+	args.archive_force   = cmdline->FindRemoveBoolArgument("force");
 
 	const auto bare = cmdline->FindRemoveFirstBareArgument(
 	        [](const std::string& arg) {
@@ -661,15 +670,58 @@ void Config::ParseArchiveArguments()
 	                     static_cast<int>(!args.archive_clear_changes.empty()) +
 	                     static_cast<int>(!args.archive_create.empty()) +
 	                     static_cast<int>(!args.archive_check.empty()) +
+	                     static_cast<int>(!args.archive_list.empty()) +
 	                     static_cast<int>(args.archive_extract.has_value());
 	if (cmdline->FindRemoveFirstBareArgument([](const std::string& arg) {
 		    return archive_cli::is_archive_name(arg);
 	    })) {
 		args.archive_error = "only one archive can be given on the command line";
 	} else if (actions > 1) {
-		args.archive_error = "only one of --revise-archive, --clear-archive-changes, --create-archive, --extract-archive and --check-archive can be given";
+		args.archive_error = "only one of --revise-archive, --clear-archive-changes, --create-archive, --extract-archive and --check-archive and --list-archive can be given";
 	} else if (actions == 1 && !args.archive_mount.empty()) {
-		args.archive_error = "an archive cannot be given with --revise-archive, --clear-archive-changes, --create-archive, --extract-archive or --check-archive";
+		args.archive_error = "an archive cannot be given with --revise-archive, --clear-archive-changes, --create-archive, --extract-archive, --check-archive or --list-archive";
+	}
+
+	if (args.archive_error.empty() && kiosk_values && kiosk_values->size() > 1) {
+		args.archive_error = "--archive-kiosk takes at most one directory";
+	}
+	const bool takes_identity = !args.archive_create.empty() ||
+	                            !args.archive_revise.empty();
+	const bool identity_given = !args.archive_label.empty() ||
+	                            !args.archive_uuid.empty() ||
+	                            !args.archive_date.empty();
+	if (args.archive_error.empty() && !takes_identity && identity_given) {
+		args.archive_error = "--label, --uuid and --date can only be given with --create-archive or --revise-archive";
+	}
+	if (args.archive_error.empty() && args.archive_force && args.archive_create.empty()) {
+		args.archive_error = "--force can only be given with --create-archive";
+	}
+	if (args.archive_error.empty() && args.archive_list.empty() &&
+	    (args.archive_verbose || args.archive_sha256)) {
+		args.archive_error = "--verbose and --sha256 can only be given with --list-archive";
+	}
+
+	// The overlay options: at most one of them, and only for an action that
+	// uses an overlay. --archive-kiosk also needs a mounted archive.
+	const bool overlay_dir_given  = !args.archive_overlay_dir.empty();
+	const bool overlay_root_given = !args.archive_overlay_root.empty();
+	const int overlay_choices     = static_cast<int>(overlay_dir_given) +
+	                                static_cast<int>(overlay_root_given) +
+	                                static_cast<int>(args.archive_kiosk);
+	const bool uses_overlay = !args.archive_mount.empty() ||
+	                          !args.archive_revise.empty() ||
+	                          !args.archive_clear_changes.empty() ||
+	                          !args.archive_check.empty() ||
+	                          args.archive_extract.has_value();
+	if (!args.archive_error.empty() || overlay_choices == 0) {
+		return;
+	}
+	if (overlay_choices > 1) {
+		args.archive_error = "only one of --archive-overlay-root, --archive-overlay-dir and --archive-kiosk can be given";
+	} else if (!uses_overlay) {
+		args.archive_error = "the overlay options need an archive: give one to mount, or use --revise-archive, --clear-archive-changes, --check-archive or --extract-archive";
+	} else if (args.archive_kiosk && args.archive_mount.empty()) {
+		args.archive_error = "--archive-kiosk applies only to a mounted archive";
 	}
 }
 

@@ -61,6 +61,7 @@ jobs:
     runs-on: ${{ matrix.conf.os }}${{ matrix.arch == 'arm64' && '-arm' || '' }}
     if:      github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
+      fail-fast: false
       matrix:
 #       TODO enable arm64 builds
 #        arch: [x64, arm64]
@@ -91,12 +92,14 @@ jobs:
             gcc_ppa: ppa:ubuntu-toolchain-r/test
             max_warnings: 0
 
-          - name: Clang 18, Ubuntu 24.04
+          - name: Clang 20, Ubuntu 24.04
             os: ubuntu-24.04
             cmake_preset: release-linux-vcpkg
             cc:  clang
             cxx: clang++
-            compiler_version: "18"
+            compiler_version: "20"
+            gcc_stdlib_version: "15"
+            gcc_ppa: ppa:ubuntu-toolchain-r/test
             max_warnings: 0
 
           - name: GCC 13, Ubuntu 24.04, debugger build
@@ -153,6 +156,31 @@ jobs:
           gcc --version
           g++ --version
 
+      - name: Install Clang ${{ matrix.conf.compiler_version }} and switch alternative
+        if: ${{ matrix.conf.cc == 'clang' && matrix.conf.compiler_version != '18' }}
+        run: |
+          set -xeu
+          export DEBIAN_FRONTEND=noninteractive
+
+          if [ -n "${{ matrix.conf.gcc_ppa }}" ]; then
+            sudo add-apt-repository -y "${{ matrix.conf.gcc_ppa }}"
+            sudo apt-get update
+          fi
+          sudo apt-get install -y "libstdc++-${{ matrix.conf.gcc_stdlib_version }}-dev"
+
+          ver="${{ matrix.conf.compiler_version }}"
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh "${ver}"
+          sudo apt-get install -y "clang-${ver}" "clang++-${ver}"
+
+          sudo update-alternatives --install /usr/bin/clang clang "/usr/bin/clang-${ver}" 100
+          sudo update-alternatives --install /usr/bin/clang++ clang++ "/usr/bin/clang++-${ver}" 100
+
+          sudo update-alternatives --set clang "/usr/bin/clang-${ver}"
+          sudo update-alternatives --set clang++ "/usr/bin/clang++-${ver}"
+          clang --version
+          clang++ --version
 
       - name: Report apt cache status
         run:  echo "apt cache hit:" "${{ steps.apt_cache.outputs.cache-hit || 'false' }}"

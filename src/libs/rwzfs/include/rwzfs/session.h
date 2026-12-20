@@ -24,6 +24,10 @@ struct session_options {
 	// Where the overlay (the changes) is kept. Empty: the library's default
 	// location.
 	std::optional<std::filesystem::path> overlay_root = {};
+
+	// The exact overlay directory for this archive. Empty: the directory is
+	// <overlay_root>/<stem>-writes. When set, overlay_root is not used.
+	std::optional<std::filesystem::path> overlay_dir = {};
 };
 
 // What the overlay holds, as counted from its layout (data/, whiteouts/, opaque/).
@@ -83,9 +87,12 @@ private:
 	std::filesystem::path archive_                     = {};
 	std::optional<std::filesystem::path> overlay_root_ = {}; // where this
 	                                                         // session's
-	                                                         // overlay lives
-	                                                         // (default if
-	                                                         // unset)
+	                                                         // overlay
+	                                                         // lives (default
+	                                                         // if unset)
+	std::optional<std::filesystem::path> overlay_dir_ = {}; // exact overlay
+	                                                        // directory, if
+	                                                        // any
 	bool mounted_ = false;
 };
 
@@ -97,8 +104,8 @@ enum class clear_error {
 
 // Removes the changes of an archive: its overlay's data, whiteouts and opaque
 // directories. The archive file is not read, and it need not be mounted. Do not
-// clear an archive that is mounted in another instance. An archive with no overlay
-// is a success (nothing to clear).
+// clear an archive that is mounted in another instance. An archive with no
+// overlay is a success (nothing to clear).
 [[nodiscard]] rwz::expected<void, clear_error> clear_changes(
         const std::filesystem::path& archive, const session_options& options = {});
 

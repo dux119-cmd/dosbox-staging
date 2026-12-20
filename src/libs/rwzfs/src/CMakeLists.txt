@@ -22,8 +22,10 @@ set(RWZFS_SOURCES
   overlay/host_meta.cpp
   overlay/flatten.cpp
   archive/create_view.cpp
+  archive/sha256.cpp
   revise.cpp
   session.cpp
+  mount_common.cpp
   errors.cpp
   c_api.cpp
 )

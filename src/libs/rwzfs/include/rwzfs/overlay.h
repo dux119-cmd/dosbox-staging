@@ -22,6 +22,10 @@ struct mount_options {
 	//   macOS:       $HOME/Library/Application Support/rwz
 	//   Windows:     %LOCALAPPDATA%\rwz
 	std::optional<std::filesystem::path> write_root;
+
+	// The overlay directory itself, used as given (must be absolute). When
+	// set, write_root is not used.
+	std::optional<std::filesystem::path> overlay_dir;
 };
 
 namespace overlay {
@@ -47,6 +51,14 @@ enum class overlay_error {
 [[nodiscard]] rwz::expected<std::filesystem::path, overlay_error> overlay_directory(
         const std::filesystem::path& archive,
         const std::optional<std::filesystem::path>& write_root,
+        const env_lookup& env);
+
+// The overlay directory for an archive: exact_dir when given (used as is),
+// otherwise overlay_directory(archive, write_root, env).
+[[nodiscard]] rwz::expected<std::filesystem::path, overlay_error> overlay_location(
+        const std::filesystem::path& archive,
+        const std::optional<std::filesystem::path>& write_root,
+        const std::optional<std::filesystem::path>& exact_dir,
         const env_lookup& env);
 
 // Environment lookup backed by std::getenv.

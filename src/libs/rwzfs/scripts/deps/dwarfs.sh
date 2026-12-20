@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dwarfs (libdwarfs: reader and writer), built against the dependencies in DEPS_PREFIX. Installs into
 # DWARFS_PREFIX, which defaults to DEPS_PREFIX: one prefix for everything, so CMake finds it all.
-# Versions: versions.sh (DWARFS_TAG). Run last by build-all.sh.
+# Versions: versions.sh (DWARFS_REPO, DWARFS_TAG, DWARFS_VERSION). Run last by build-all.sh.
 #
 # Feature set: zstd, lzma and FLAC compression. LZ4, Brotli, RICEPP, FUSE, man pages and desktop
 # integration are off. The command-line tools are built, and the mkdwarfs entry point is packaged as the
@@ -11,21 +11,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 DWARFS_PREFIX="$(to_native "${DWARFS_PREFIX:-$DEPS_PREFIX}")"
 
-# The source patches the vcpkg port applies (vcpkg-ports/dwarfs), in the same order: no libarchive, GCC 13 time parsing,
-# the runtime left to the top-level project, and (macOS only) the floating-point and macOS 12 fixes. Applied once per
-# source tree: each patch must match exactly once, so a second run would fail.
+# The source patches the vcpkg port applies (vcpkg-ports/dwarfs), in the same order: (macOS only) the floating-point
+# fix for macOS 12, the runtime left to the top-level project, the mkdwarfs library, and parallel-hashmap. Applied once
+# per source tree: each patch must match exactly once, so a second run would fail.
 apply_dwarfs_patches() { # source dir
   local src="$1" ports py
   if [[ -f "$src/.rwz-patched" ]]; then return; fi
   ports="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/vcpkg-ports/dwarfs"
   py="$(command -v python3 || command -v python)"
-  # The port's order: on macOS the Apple patches first (the GCC 13 patch expects their text), then the rest.
   if [[ "$(uname -s)" == Darwin ]]; then
-    "$py" "$ports/patch-dwarfs-apple.py" "$src"
     "$py" "$ports/patch-dwarfs-macos-to-chars.py" "$src"
   fi
-  "$py" "$ports/patch-dwarfs-no-libarchive.py" "$src"
-  "$py" "$ports/patch-dwarfs-gcc13-chrono.py" "$src"
   "$py" "$ports/patch-dwarfs-msvc-runtime.py" "$src"
   "$py" "$ports/patch-dwarfs-mkdwarfs-lib.py" "$src"
   "$py" "$ports/patch-dwarfs-phmap.py" "$src"
@@ -68,10 +64,11 @@ build_dwarfs() {
     -DCMAKE_INSTALL_PREFIX="$DWARFS_PREFIX" \
     ${suffix_args[@]+"${suffix_args[@]}"} \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -DNIXPKGS_DWARFS_VERSION_OVERRIDE="$DWARFS_TAG" -DRWZ_PHMAP_INCLUDE_DIR="$DEPS_PREFIX/include" \
+    -DNIXPKGS_DWARFS_VERSION_OVERRIDE="v$DWARFS_VERSION" -DRWZ_PHMAP_INCLUDE_DIR="$DEPS_PREFIX/include" \
+    -DFORCE_BUNDLED_BLAKE3=ON \
     -DWITH_LIBDWARFS=ON -DWITH_TOOLS=ON \
     -DWITH_TESTS=OFF -DWITH_BENCHMARKS=OFF -DWITH_FUZZ=OFF -DWITH_EXAMPLE=OFF -DWITH_DEV_TOOLS=OFF \
-    -DWITH_FUSE_DRIVER=OFF -DWITH_FUSE_EXTRACT_BINARY=OFF -DWITH_LEGACY_FUSE=OFF \
+    -DWITH_FUSE_DRIVER=OFF -DWITH_FUSE_EXTRACT_BINARY=OFF \
     -DWITH_DESKTOP_INTEGRATION=OFF -DWITH_MAN_PAGES=OFF -DWITH_MAN_OPTION=OFF -DWITH_PXATTR=OFF \
     -DWITH_UNIVERSAL_BINARY=OFF \
     -DTRY_ENABLE_FLAC=ON \

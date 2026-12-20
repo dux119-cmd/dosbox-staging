@@ -93,6 +93,19 @@ rwz::expected<stdfs::path, overlay_error> overlay_directory(
 	return root / (archive_stem(archive) + kWritesSuffix);
 }
 
+rwz::expected<stdfs::path, overlay_error> overlay_location(
+        const stdfs::path& archive, const std::optional<stdfs::path>& write_root,
+        const std::optional<stdfs::path>& exact_dir, const env_lookup& env)
+{
+	if (!exact_dir) {
+		return overlay_directory(archive, write_root, env);
+	}
+	if (!exact_dir->is_absolute()) {
+		return rwz::unexpected(overlay_error::write_root_relative);
+	}
+	return *exact_dir;
+}
+
 env_lookup process_environment()
 {
 	return [](const char* name) -> std::optional<std::string> {

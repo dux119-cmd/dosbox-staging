@@ -5,12 +5,17 @@
   "version": "0.84.0-alpha",
   "dependencies": [
     "asio",
+    "dwarfs",
     "gtest",
     "iir1",
     "libmt32emu",
     "libpng",
     "opusfile",
     "fluidsynth",
+    {
+      "name": "libflac",
+      "default-features": false
+    },
     {
       "name": "sdl3",
       "default-features": false,
@@ -44,31 +49,6 @@
     {
       "name": "pkgconf",
       "host": true
-    },
-    "dwarfs",
-    {
-      "name": "pcre2",
-      "default-features": false
-    },
-    {
-      "name": "libxslt",
-      "default-features": false
-    },
-    {
-      "name": "libxml2",
-      "default-features": false
-    },
-    {
-      "name": "libflac",
-      "default-features": false
-    },
-    {
-      "name": "gettext",
-      "default-features": false
-    },
-    {
-      "name": "bzip2",
-      "default-features": false
     }
   ],
   "builtin-baseline": "486a3d0c50d99d9a58d1bbe479a846f62d831c6f",
